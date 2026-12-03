@@ -115,6 +115,7 @@ class MainActivity : Activity() {
             "Recovery / ADB sideload diagnostics",
             "MTK Preloader diagnostics",
             "MTP / PTP diagnostics",
+            "MTP: inspect storage (read-only)",
             "Fastboot: read device variables",
             "Fastboot: reboot system",
             "Fastboot: reboot bootloader"
@@ -216,7 +217,8 @@ class MainActivity : Activity() {
                     "Possible MediaTek USB interface detected. Identification only. Preloader/BROM availability is device- and timing-dependent; secure boot and authorisation remain enforced."
                 else "No MediaTek Preloader interface is currently exposed. The app cannot force the target into Preloader/BROM mode."
             "MTP / PTP diagnostics" -> commandStatus.text =
-                "MTP/PTP requires the target phone to expose its media-transfer interface. This app checks USB descriptors only; it does not mount the target's private storage."
+                "MTP/PTP requires the target phone to expose its media-transfer interface. Select File transfer (MTP) or PTP on the target, unlock it, grant USB permission, then run the read-only storage inspection."
+            "MTP: inspect storage (read-only)" -> runMtpInspection(device)
             "Fastboot: read device variables" -> runFastboot(device, "read")
             "Fastboot: reboot system" -> runFastboot(device, "reboot")
             "Fastboot: reboot bootloader" -> runFastboot(device, "bootloader")
@@ -244,6 +246,40 @@ class MainActivity : Activity() {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Erase userdata") { _, _ -> runFastboot(device, "wipe") }
             .show()
+    }
+
+
+    private fun runMtpInspection(device: UsbDevice?) {
+        if (selectedMode != ScanMode.MTP) {
+            commandStatus.text = "Select MTP / PTP mode first. No transfer command was sent."
+            return
+        }
+        if (device == null || !matchesMode(device, ScanMode.MTP)) {
+            commandStatus.text = "No MTP/PTP interface is exposed. Unlock the target and choose File transfer (MTP) or PTP in its USB notification."
+            return
+        }
+        if (!usbManager.hasPermission(device)) {
+            requestPermission(device)
+            commandStatus.text = "USB permission requested. Approve it, then tap MTP inspection again."
+            return
+        }
+        if (operationRunning) {
+            commandStatus.text = "Another USB operation is running."
+            return
+        }
+        operationRunning = true
+        commandStatus.text = "Opening native MTP/PTP session and reading storage inventory..."
+        Thread {
+            val result = try {
+                MtpUsbClient(usbManager, device).use { it.inspect() }
+            } catch (e: Exception) {
+                "MTP/PTP inspection failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+            runOnUiThread {
+                operationRunning = false
+                commandStatus.text = result
+            }
+        }.start()
     }
 
     private fun runAdbDiagnostics(device: UsbDevice?) {
