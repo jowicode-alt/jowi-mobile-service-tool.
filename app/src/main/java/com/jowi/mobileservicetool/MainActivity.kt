@@ -210,7 +210,7 @@ class MainActivity : Activity() {
                     "Samsung USB vendor device is exposed. Current alpha supports descriptor inspection only; it does not send Odin/Download Mode commands or change KG/Knox state."
                 else "No Samsung USB device is currently exposed in this scan mode. Download Mode uses a Samsung-specific protocol, not ADB."
             "Recovery / ADB sideload diagnostics" -> commandStatus.text =
-                "Recovery can expose an ADB-sideload interface only when the target recovery explicitly offers it. This app currently identifies USB descriptors; it does not install firmware or issue wipe commands."
+                "Possible ADB recovery/sideload interface candidate. The same ff/42/01 USB signature is also used by normal ADB, so only the ADB handshake/banner can distinguish the actual service mode. This app does not install firmware or issue recovery wipe commands."
             "MTK Preloader diagnostics" -> commandStatus.text =
                 if (device != null && (device.vendorId == MTK_VENDOR_ID || selectedMode == ScanMode.MTK))
                     "Possible MediaTek USB interface detected. Identification only. Preloader/BROM availability is device- and timing-dependent; secure boot and authorisation remain enforced."
@@ -399,7 +399,7 @@ class MainActivity : Activity() {
         ScanMode.DOWNLOAD -> device.vendorId == SAMSUNG_VENDOR_ID && hasBulkPair(device)
         ScanMode.MTP -> hasInterface(device, UsbConstants.USB_CLASS_STILL_IMAGE) ||
             hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 1, 1)
-        ScanMode.ADB -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x01)
+        ScanMode.ADB -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x01) && hasBulkPair(device)
         ScanMode.MTK -> device.vendorId == MTK_VENDOR_ID && hasBulkPair(device)
         ScanMode.RECOVERY -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x01)
         ScanMode.FASTBOOT -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x03) && hasBulkPair(device)
