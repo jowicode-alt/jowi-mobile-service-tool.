@@ -44,10 +44,10 @@ class MtpUsbClient(
             report.appendLine()
             report.appendLine("Storage ${index + 1} (ID $storageId)")
             if (info != null) {
-                report.appendLine("Description: ${info.getStorageDescription()}")
-                report.appendLine("Volume: ${info.getVolumeIdentifier()}")
-                report.appendLine("Capacity: ${info.getMaxCapacity()} bytes")
-                report.appendLine("Free: ${info.getFreeSpace()} bytes")
+                report.appendLine("Description: ${info.description}")
+                report.appendLine("Volume: ${info.volumeIdentifier}")
+                report.appendLine("Capacity: ${info.maxCapacity} bytes")
+                report.appendLine("Free: ${info.freeSpace} bytes")
             }
             val handles = client.getObjectHandles(storageId, 0, 0)
             report.appendLine("Root objects: ${handles?.size ?: 0}")
