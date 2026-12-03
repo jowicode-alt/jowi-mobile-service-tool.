@@ -15,11 +15,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install Android 17 SDK platform
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-37" "build-tools;37.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '9.6'
       - name: Build debug APK
-        run: gradle --no-daemon --refresh-dependencies assembleDebug
+        run: gradle --no-daemon assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
