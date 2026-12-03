@@ -11,8 +11,8 @@ import java.nio.charset.Charset
 
 /**
  * Minimal USB Fastboot host transport.
- * Implements read-only getvar queries and standard reboot commands only.
- * It deliberately does not implement flash, erase, format, unlock or lock.
+ * Implements read-only getvar queries, standard reboot commands, and a guarded userdata erase.
+ * It deliberately does not implement flash, format, unlock or lock.
  */
 class FastbootUsbClient(
     private val manager: UsbManager,
@@ -63,6 +63,9 @@ class FastbootUsbClient(
 
     @Synchronized
     fun getVariable(name: String): String = exchange("getvar:$name")
+
+    @Synchronized
+    fun eraseUserdata(): String = exchange("erase:userdata")
 
     @Synchronized
     fun reboot(): String = exchange("reboot")
