@@ -6,11 +6,11 @@ Android USB-host diagnostics and protocol-aware service utilities.
 
 - **USB discovery:** Android USB Host enumeration, permission requests, descriptor and endpoint inspection.
 - **Fastboot:** Matches the Fastboot USB interface signature (class 0xFF, subclass 0x42, protocol 0x03) with bulk IN/OUT endpoints. Implements Fastboot getvar queries, reboot, reboot-bootloader, and a confirmation-gated userdata erase that is blocked unless the device reports the bootloader unlocked.
-- **ADB:** Interface signature detection only in this alpha. Full ADB packet transport and RSA host authentication are not implemented.
+- **ADB:** Direct Android USB ADB client using Kadb 2.1.5. Performs ADB transport negotiation and RSA host authentication, then runs read-only target diagnostics (`getprop`, `id`). The target must expose ADB, have USB debugging enabled, and approve the host key. The target-side RSA approval is separate from Android USB-host permission.
 - **MTP/PTP:** Interface diagnostics only; no private-storage mounting or reset operation.
 - **Samsung Download Mode/Odin:** Samsung USB candidate inspection only. Odin protocol operations are not implemented.
 - **MediaTek Preloader/BROM:** Candidate inspection only. No Download Agent, secure-boot authentication, partition writing, or reset operation.
-- **Recovery:** Candidate diagnostics only. Recovery UI remains the supported route for a user-initiated factory reset; ADB sideload is not a generic shell or wipe interface.
+- **Recovery:** Candidate diagnostics only. Recovery UI remains the supported route for a user-initiated factory reset; ADB sideload is not a generic shell or wipe interface. Recovery cannot be positively identified from the generic ADB USB descriptor alone.
 
 ## Important limitations
 
