@@ -28,17 +28,24 @@ class FastbootUsbClient(
         val candidate = (0 until device.interfaceCount)
             .map { device.getInterface(it) }
             .firstOrNull { intf ->
-                var input = false
-                var output = false
-                for (i in 0 until intf.endpointCount) {
-                    val ep = intf.getEndpoint(i)
-                    if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                        if (ep.direction == UsbConstants.USB_DIR_IN) input = true
-                        if (ep.direction == UsbConstants.USB_DIR_OUT) output = true
+                // Android Fastboot USB interface signature: vendor-specific class,
+                // subclass 0x42, protocol 0x03, plus bulk IN and OUT endpoints.
+                if (intf.interfaceClass != UsbConstants.USB_CLASS_VENDOR_SPEC ||
+                    intf.interfaceSubclass != 0x42 || intf.interfaceProtocol != 0x03) {
+                    false
+                } else {
+                    var input = false
+                    var output = false
+                    for (i in 0 until intf.endpointCount) {
+                        val ep = intf.getEndpoint(i)
+                        if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                            if (ep.direction == UsbConstants.USB_DIR_IN) input = true
+                            if (ep.direction == UsbConstants.USB_DIR_OUT) output = true
+                        }
                     }
+                    input && output
                 }
-                input && output
-            } ?: error("No interface with both bulk IN and bulk OUT endpoints was found. This may not be a Fastboot USB interface.")
+            } ?: error("No standards-matching Fastboot interface found (class FF, subclass 42, protocol 03 with bulk IN/OUT). This device may be in another USB mode.")
 
         val conn = manager.openDevice(device) ?: error("Android could not open this USB device.")
         if (!conn.claimInterface(candidate, true)) {
@@ -58,7 +65,7 @@ class FastbootUsbClient(
         claimedInterface = candidate
         bulkIn = input
         bulkOut = output
-        return "USB interface claimed. Fastboot transport is ready for a protocol test."
+        return "Fastboot interface claimed (FF/42/03). USB bulk transport is ready; the next command response will confirm whether the target speaks Fastboot."
     }
 
     @Synchronized
