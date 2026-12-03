@@ -112,7 +112,10 @@ class MainActivity : Activity() {
             "Samsung Download Mode diagnostics",
             "Recovery / ADB sideload diagnostics",
             "MTK Preloader diagnostics",
-            "MTP / PTP diagnostics"
+            "MTP / PTP diagnostics",
+            "Fastboot: read device variables",
+            "Fastboot: reboot system",
+            "Fastboot: reboot bootloader"
         )
         operations.forEach { label ->
             val b = Button(this).apply {
@@ -214,7 +217,42 @@ class MainActivity : Activity() {
                 else "No MediaTek Preloader interface is currently exposed. The app cannot force the target into Preloader/BROM mode."
             "MTP / PTP diagnostics" -> commandStatus.text =
                 "MTP/PTP requires the target phone to expose its media-transfer interface. This app checks USB descriptors only; it does not mount the target's private storage."
+            "Fastboot: read device variables" -> runFastboot(device, "read")
+            "Fastboot: reboot system" -> runFastboot(device, "reboot")
+            "Fastboot: reboot bootloader" -> runFastboot(device, "bootloader")
             else -> commandStatus.text = "No operation was sent."
+        }
+    }
+
+    private fun runFastboot(device: UsbDevice?, operation: String) {
+        if (selectedMode != ScanMode.FASTBOOT) {
+            commandStatus.text = "Select FASTBOOT mode first. These commands are not sent in Samsung Download Mode, Recovery, ADB or MTK modes."
+            return
+        }
+        if (device == null) {
+            commandStatus.text = "No USB device matches the current Fastboot scan. The target must already be in Fastboot mode and exposed to Android USB Host."
+            return
+        }
+        if (!usbManager.hasPermission(device)) {
+            requestPermission(device)
+            commandStatus.text = "Waiting for Android USB permission. Approve the prompt, then tap the Fastboot command again."
+            return
+        }
+        try {
+            FastbootUsbClient(usbManager, device).use { client ->
+                val ready = client.connect()
+                val result = when (operation) {
+                    "read" -> listOf("product", "version", "unlocked", "secure").joinToString("\\n") { key ->
+                        "$key: ${runCatching { client.getVariable(key) }.getOrElse { "not reported (${it.message})" }}"
+                    }
+                    "reboot" -> client.reboot()
+                    "bootloader" -> client.rebootBootloader()
+                    else -> "Unsupported Fastboot operation."
+                }
+                commandStatus.text = "$ready\\n\\nFastboot result:\\n$result"
+            }
+        } catch (e: Exception) {
+            commandStatus.text = "Fastboot operation failed: ${e.message ?: e.javaClass.simpleName}"
         }
     }
 
