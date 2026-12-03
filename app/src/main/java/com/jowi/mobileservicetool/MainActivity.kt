@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
+import android.app.AlertDialog
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -105,7 +106,8 @@ class MainActivity : Activity() {
         val operations = listOf(
             "Refresh / identify device",
             "Request USB access",
-            "Factory reset (authorised only)",
+            "Factory reset options / status",
+            "Fastboot: factory reset (erase userdata)",
             "Reboot system (ADB authorised)",
             "Reboot to Recovery (ADB authorised)",
             "Reboot to Bootloader / Fastboot (ADB authorised)",
@@ -199,8 +201,9 @@ class MainActivity : Activity() {
                     commandStatus.text = "Android USB permission prompt requested for ${target.deviceName}. Approve it on this host phone."
                 }
             }
-            "Factory reset (authorised only)" -> commandStatus.text =
-                "NOT SENT. Factory reset requires an explicitly authorised device-owner/OEM service channel on the TARGET phone. This app is currently a USB host and has no such authority. It will not bypass M-KOPA, KG, Knox or MDM controls. Use the device owner's or manufacturer's approved reset process."
+            "Factory reset options / status" -> commandStatus.text =
+                "RESET METHODS\n\n• Fastboot: executable when the target exposes a real Fastboot interface and reports bootloader unlocked. This method can erase userdata.\n• ADB: not yet implemented; requires USB debugging and RSA authorisation.\n• Recovery: diagnostics only; use the target's own authorised recovery menu.\n• Samsung Download Mode / MTK Preloader: no reset command is implemented; these are not generic reset protocols.\n\nNo method bypasses device-owner, financing, KG, Knox or MDM policy."
+            "Fastboot: factory reset (erase userdata)" -> confirmFastbootReset(device)
             "Reboot system (ADB authorised)",
             "Reboot to Recovery (ADB authorised)",
             "Reboot to Bootloader / Fastboot (ADB authorised)" -> commandStatus.text =
@@ -224,6 +227,28 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun confirmFastbootReset(device: UsbDevice?) {
+        if (selectedMode != ScanMode.FASTBOOT) {
+            commandStatus.text = "Select FASTBOOT mode first. No reset command was sent."
+            return
+        }
+        if (device == null) {
+            commandStatus.text = "No Fastboot candidate is exposed. No reset command was sent."
+            return
+        }
+        if (!usbManager.hasPermission(device)) {
+            requestPermission(device)
+            commandStatus.text = "USB permission requested. Approve it, then tap the reset button again."
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Confirm Fastboot factory reset")
+            .setMessage("This permanently erases user data on the connected target. It will proceed only if the target's Fastboot protocol positively reports the bootloader as unlocked. It does not remove or bypass M-KOPA, KG, Knox or MDM controls. Continue?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Erase userdata") { _, _ -> runFastboot(device, "wipe") }
+            .show()
+    }
+
     private fun runFastboot(device: UsbDevice?, operation: String) {
         if (selectedMode != ScanMode.FASTBOOT) {
             commandStatus.text = "Select FASTBOOT mode first. These commands are not sent in Samsung Download Mode, Recovery, ADB or MTK modes."
@@ -244,6 +269,13 @@ class MainActivity : Activity() {
                 val result = when (operation) {
                     "read" -> listOf("product", "version", "unlocked", "secure").joinToString("\\n") { key ->
                         "$key: ${runCatching { client.getVariable(key) }.getOrElse { "not reported (${it.message})" }}"
+                    }
+                    "wipe" -> {
+                        val unlocked = runCatching { client.getVariable("unlocked") }.getOrNull()
+                        if (!unlocked.equals("yes", true) && !unlocked.equals("true", true)) {
+                            error("Reset blocked: bootloader did not positively report unlocked=true (reported: ${unlocked ?: "unknown"}).")
+                        }
+                        "Userdata erase: ${client.eraseUserdata()}\n\nThe target may reboot or disconnect after the erase."
                     }
                     "reboot" -> client.reboot()
                     "bootloader" -> client.rebootBootloader()
