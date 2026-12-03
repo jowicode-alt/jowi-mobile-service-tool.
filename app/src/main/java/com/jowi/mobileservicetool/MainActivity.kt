@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -21,11 +22,14 @@ class MainActivity : Activity() {
     private lateinit var usbManager: UsbManager
     private lateinit var deviceList: TextView
     private lateinit var statusView: TextView
+    private lateinit var commandStatus: TextView
     private var receiverRegistered = false
     private var selectedMode = ScanMode.ALL
 
     private enum class ScanMode(val label: String) {
-        ALL("ALL USB"), SAMSUNG("SAMSUNG"), MTP("MTP / PTP"), ADB("ADB"), MTK("MTK PRELOADER"), DOWNLOAD("DOWNLOAD MODE")
+        ALL("ALL USB"), SAMSUNG("SAMSUNG"), MTP("MTP / PTP"), ADB("ADB"),
+        MTK("MTK PRELOADER"), DOWNLOAD("DOWNLOAD MODE"), RECOVERY("RECOVERY"),
+        FASTBOOT("FASTBOOT")
     }
 
     private val usbReceiver = object : BroadcastReceiver() {
@@ -36,7 +40,7 @@ class MainActivity : Activity() {
                 ACTION_USB_PERMISSION -> {
                     val device = usbDeviceFrom(intent)
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                    scanUsb(if (granted && device != null) "USB access granted: ${device.deviceName}" else "USB access not granted. Detection results remain available.")
+                    scanUsb(if (granted && device != null) "USB access granted: ${device.deviceName}" else "USB access not granted.")
                     requestNextPermission()
                 }
             }
@@ -46,10 +50,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 24, 20, 20)
+            setPadding(18, 20, 18, 18)
             setBackgroundColor(0xFFF4F6F8.toInt())
         }
         val title = TextView(this).apply {
@@ -59,50 +62,97 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "Advanced USB detection • Samsung / Android / MTK"
+            text = "USB diagnostics • Mode-aware service console"
             textSize = 13f
-            setPadding(0, 8, 0, 14)
             gravity = Gravity.CENTER
+            setPadding(0, 7, 0, 12)
         }
         statusView = TextView(this).apply {
-            text = "USB DEEP SCAN • ALPHA"
             textSize = 13f
             setPadding(12, 12, 12, 12)
             setBackgroundColor(0xFFE1ECF4.toInt())
             setTextColor(0xFF102A43.toInt())
         }
-        val modes = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        ScanMode.values().forEach { mode ->
-            val button = TextView(this).apply {
-                text = "SCAN ${mode.label}"
-                textSize = 14f
-                gravity = Gravity.CENTER
-                setPadding(12, 13, 12, 13)
-                setTextColor(0xFFFFFFFF.toInt())
-                setBackgroundColor(0xFF1565C0.toInt())
-                setOnClickListener {
-                    selectedMode = mode
-                    scanUsb("Deep scan mode: ${mode.label}")
+        val modeTitle = sectionTitle("DEVICE MODES")
+        val modes = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        ScanMode.values().toList().chunked(2).forEach { rowModes ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            rowModes.forEach { mode ->
+                val b = Button(this).apply {
+                    text = mode.label
+                    textSize = 11f
+                    setOnClickListener {
+                        selectedMode = mode
+                        scanUsb("Selected mode: ${mode.label}")
+                    }
                 }
+                row.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = 5
+                })
             }
-            modes.addView(button, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 7 })
+            modes.addView(row, match())
         }
-        deviceList = TextView(this).apply {
-            textSize = 14f
+
+        val commandTitle = sectionTitle("MODE-AWARE SERVICE COMMANDS")
+        commandStatus = TextView(this).apply {
+            text = "Select a mode above, connect a device, then choose an operation."
+            textSize = 13f
             setTextColor(0xFF243B53.toInt())
-            setPadding(6, 16, 6, 20)
+            setPadding(10, 10, 10, 10)
+            setBackgroundColor(0xFFEAF1F7.toInt())
         }
-        root.addView(title, match())
-        root.addView(subtitle, match())
-        root.addView(statusView, match())
-        root.addView(modes, match())
+        val commands = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val operations = listOf(
+            "Refresh / identify device",
+            "Request USB access",
+            "Factory reset (authorised only)",
+            "Reboot system (ADB authorised)",
+            "Reboot to Recovery (ADB authorised)",
+            "Reboot to Bootloader / Fastboot (ADB authorised)",
+            "Samsung Download Mode diagnostics",
+            "Recovery / ADB sideload diagnostics",
+            "MTK Preloader diagnostics",
+            "MTP / PTP diagnostics"
+        )
+        operations.forEach { label ->
+            val b = Button(this).apply {
+                text = label
+                textSize = 12f
+                setOnClickListener { runServiceCommand(label) }
+            }
+            commands.addView(b, match())
+        }
+
+        deviceList = TextView(this).apply {
+            textSize = 13f
+            setTextColor(0xFF243B53.toInt())
+            setPadding(6, 14, 6, 20)
+        }
+        val scrollContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(title, match())
+            addView(subtitle, match())
+            addView(statusView, match())
+            addView(modeTitle, match())
+            addView(modes, match())
+            addView(commandTitle, match())
+            addView(commandStatus, match())
+            addView(commands, match())
+            addView(sectionTitle("USB DEVICE DETAILS"), match())
+            addView(deviceList, match())
+        }
         val scroll = ScrollView(this)
-        scroll.addView(deviceList)
+        scroll.addView(scrollContent)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
-        scanUsb("Ready. Connect a phone or USB device, then choose a scan mode.")
+        scanUsb("Ready. Connect a phone or USB device.")
+    }
+
+    private fun sectionTitle(value: String) = TextView(this).apply {
+        text = value
+        textSize = 14f
+        setTextColor(0xFF102A43.toInt())
+        setPadding(4, 15, 4, 6)
     }
 
     override fun onResume() {
@@ -130,41 +180,73 @@ class MainActivity : Activity() {
 
     private fun match() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 
-    private fun usbDeviceFrom(intent: Intent): UsbDevice? {
-        return if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+    private fun usbDeviceFrom(intent: Intent): UsbDevice? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
         else @Suppress("DEPRECATION") intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+
+    private fun runServiceCommand(label: String) {
+        val device = usbManager.deviceList.values.firstOrNull { matchesMode(it, selectedMode) }
+        when (label) {
+            "Refresh / identify device" -> scanUsb("Manual identify command completed.")
+            "Request USB access" -> {
+                val target = usbManager.deviceList.values.firstOrNull { !usbManager.hasPermission(it) }
+                if (target == null) commandStatus.text = "No unapproved USB device is currently exposed by Android."
+                else {
+                    requestPermission(target)
+                    commandStatus.text = "Android USB permission prompt requested for ${target.deviceName}. Approve it on this host phone."
+                }
+            }
+            "Factory reset (authorised only)" -> commandStatus.text =
+                "NOT SENT. Factory reset requires an explicitly authorised device-owner/OEM service channel on the TARGET phone. This app is currently a USB host and has no such authority. It will not bypass M-KOPA, KG, Knox or MDM controls. Use the device owner's or manufacturer's approved reset process."
+            "Reboot system (ADB authorised)",
+            "Reboot to Recovery (ADB authorised)",
+            "Reboot to Bootloader / Fastboot (ADB authorised)" -> commandStatus.text =
+                "NOT SENT. This operation requires a working ADB transport, USB debugging enabled on the target, and that target's RSA authorisation. A USB descriptor match alone is not an ADB session. Select ADB scan to inspect for the ADB interface."
+            "Samsung Download Mode diagnostics" -> commandStatus.text =
+                if (device != null && device.vendorId == SAMSUNG_VENDOR_ID)
+                    "Samsung USB vendor device is exposed. Current alpha supports descriptor inspection only; it does not send Odin/Download Mode commands or change KG/Knox state."
+                else "No Samsung USB device is currently exposed in this scan mode. Download Mode uses a Samsung-specific protocol, not ADB."
+            "Recovery / ADB sideload diagnostics" -> commandStatus.text =
+                "Recovery can expose an ADB-sideload interface only when the target recovery explicitly offers it. This app currently identifies USB descriptors; it does not install firmware or issue wipe commands."
+            "MTK Preloader diagnostics" -> commandStatus.text =
+                if (device != null && (device.vendorId == MTK_VENDOR_ID || selectedMode == ScanMode.MTK))
+                    "Possible MediaTek USB interface detected. Identification only. Preloader/BROM availability is device- and timing-dependent; secure boot and authorisation remain enforced."
+                else "No MediaTek Preloader interface is currently exposed. The app cannot force the target into Preloader/BROM mode."
+            "MTP / PTP diagnostics" -> commandStatus.text =
+                "MTP/PTP requires the target phone to expose its media-transfer interface. This app checks USB descriptors only; it does not mount the target's private storage."
+            else -> commandStatus.text = "No operation was sent."
+        }
     }
 
     private fun scanUsb(message: String = "") {
         val all = usbManager.deviceList.values.toList()
         val matching = all.filter { matchesMode(it, selectedMode) }
-        statusView.text = "MODE: ${selectedMode.label}   •   ANDROID USB DEVICES: ${all.size}   •   MATCHES: ${matching.size}"
-
+        statusView.text = "MODE: ${selectedMode.label}  •  USB DEVICES: ${all.size}  •  MATCHES: ${matching.size}"
         if (all.isEmpty()) {
             deviceList.text = (if (message.isNotBlank()) "$message\n\n" else "") +
-                "ANDROID REPORTS ZERO USB DEVICES.\n\n" +
-                "This means Android's USB Host service has not exposed the connected phone to this app. MTP, ADB and MTK scans cannot manufacture a USB connection or force another phone into USB-device mode.\n\n" +
-                "TRY: use a known data cable and OTG adapter; unlock the connected phone; check whether it is booted normally, in Download Mode, or showing a USB mode prompt; reconnect after selecting File Transfer where available.\n\n" +
-                "ADB requires USB debugging enabled and authorised on the connected phone. MTP requires the phone to expose an MTP interface. MTK Preloader/BROM appears only when the device and connection expose that USB interface. Samsung Download Mode is not ADB."
+                "ANDROID REPORTS ZERO USB DEVICES. The host OS has not exposed a connected USB peripheral to this app. Changing scan modes cannot create a USB connection. Check OTG host support, cable data lines, target USB mode and any administrator policy."
+            requestNextPermission()
             return
         }
-
-        val header = "Android exposed ${all.size} USB device(s). Showing ${matching.size} match(es) for ${selectedMode.label}.\n\n"
-        deviceList.text = (if (message.isNotBlank()) "$message\n\n" else "") + header +
-            if (matching.isEmpty()) "No devices match this scan mode. Switch to ALL USB to inspect every exposed device." else
-            matching.joinToString("\n\n════════════════════════════\n\n") { describe(it) } +
-            "\n\nIMPORTANT: This app can inspect only USB devices exposed by Android. It cannot bypass KG/MDM, unlock Download Mode, enable USB debugging remotely, or force a phone's USB controller to enumerate."
+        deviceList.text = (if (message.isNotBlank()) "$message\n\n" else "") +
+            "Android exposed ${all.size} device(s); ${matching.size} match(es) for ${selectedMode.label}.\n\n" +
+            if (matching.isEmpty()) "No matches. Switch to ALL USB to inspect all exposed devices."
+            else matching.joinToString("\n\n════════════════════════════\n\n") { describe(it) } +
+                "\n\nDetection is best-effort. A vendor/interface signature does not prove a service protocol is ready."
         requestNextPermission()
     }
 
     private fun requestNextPermission() {
         val device = usbManager.deviceList.values.firstOrNull { !usbManager.hasPermission(it) } ?: return
-        val permissionIntent = PendingIntent.getBroadcast(
-            this, device.deviceId,
-            Intent(ACTION_USB_PERMISSION).setPackage(packageName),
+        requestPermission(device)
+    }
+
+    private fun requestPermission(device: UsbDevice) {
+        val pi = PendingIntent.getBroadcast(
+            this, device.deviceId, Intent(ACTION_USB_PERMISSION).setPackage(packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
         )
-        usbManager.requestPermission(device, permissionIntent)
+        usbManager.requestPermission(device, pi)
     }
 
     private fun hasInterface(device: UsbDevice, clazz: Int, subclass: Int? = null, protocol: Int? = null): Boolean {
@@ -185,31 +267,27 @@ class MainActivity : Activity() {
         ScanMode.ADB -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x01)
         ScanMode.MTK -> device.vendorId == MTK_VENDOR_ID ||
             hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0xFF, 0x00)
+        ScanMode.RECOVERY -> device.vendorId == SAMSUNG_VENDOR_ID ||
+            hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC)
+        ScanMode.FASTBOOT -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC)
     }
 
     private fun describe(device: UsbDevice): String = buildString {
-        val isSamsung = device.vendorId == SAMSUNG_VENDOR_ID
-        val isMtk = device.vendorId == MTK_VENDOR_ID
-        val adb = hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x01)
-        val mtp = hasInterface(device, UsbConstants.USB_CLASS_STILL_IMAGE)
         appendLine("USB DEVICE")
-        appendLine("Device path: ${device.deviceName}")
+        appendLine("Path: ${device.deviceName}")
         appendLine("Manufacturer: ${device.manufacturerName ?: "Not reported"}")
         appendLine("Product: ${device.productName ?: "Not reported"}")
         appendLine("VID:PID: 0x${device.vendorId.toString(16).uppercase().padStart(4, '0')}:0x${device.productId.toString(16).uppercase().padStart(4, '0')}")
         appendLine("Device ID: ${device.deviceId} • Interfaces: ${device.interfaceCount}")
-        appendLine("USB permission: ${if (usbManager.hasPermission(device)) "GRANTED" else "PENDING / NOT GRANTED"}")
-        appendLine("Vendor hint: ${when { isSamsung -> "Samsung (VID 04E8)"; isMtk -> "MediaTek (VID 0E8D)"; else -> "Other / unidentified" }}")
-        appendLine("Interface hints: ${listOfNotNull(if (mtp) "MTP/PTP-like still-image interface" else null, if (adb) "ADB interface signature" else null, if (isMtk) "MediaTek vendor ID" else null, if (isSamsung) "Samsung USB vendor ID" else null).ifEmpty { listOf("No known MTP/ADB/MTK/Samsung signature") }.joinToString(", ")}")
+        appendLine("USB permission: ${if (usbManager.hasPermission(device)) "GRANTED" else "PENDING"}")
         for (i in 0 until device.interfaceCount) {
             val intf = device.getInterface(i)
-            appendLine("\nInterface $i: class=0x${intf.interfaceClass.toString(16).padStart(2, '0')}, subclass=0x${intf.interfaceSubclass.toString(16).padStart(2, '0')}, protocol=0x${intf.interfaceProtocol.toString(16).padStart(2, '0')}, endpoints=${intf.endpointCount}")
+            appendLine("\nInterface $i: class=0x${intf.interfaceClass.toString(16)}, subclass=0x${intf.interfaceSubclass.toString(16)}, protocol=0x${intf.interfaceProtocol.toString(16)}, endpoints=${intf.endpointCount}")
             for (e in 0 until intf.endpointCount) {
-                val endpoint = intf.getEndpoint(e)
-                appendLine("  Endpoint $e: direction=${if (endpoint.direction == UsbConstants.USB_DIR_OUT) "OUT" else "IN"}, type=${endpoint.type}, maxPacket=${endpoint.maxPacketSize}")
+                val ep = intf.getEndpoint(e)
+                appendLine(" Endpoint $e: ${if (ep.direction == UsbConstants.USB_DIR_OUT) "OUT" else "IN"}, type=${ep.type}, maxPacket=${ep.maxPacketSize}")
             }
         }
-        append("Identification is best-effort from USB descriptors. A VID/interface match does not prove that a service protocol is ready.")
     }
 
     companion object {
