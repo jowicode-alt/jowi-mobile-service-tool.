@@ -108,9 +108,7 @@ class MainActivity : Activity() {
             "Request USB access",
             "Factory reset options / status",
             "Fastboot: factory reset (erase userdata)",
-            "Reboot system (ADB authorised)",
-            "Reboot to Recovery (ADB authorised)",
-            "Reboot to Bootloader / Fastboot (ADB authorised)",
+            "ADB: connection diagnostics",
             "Samsung Download Mode diagnostics",
             "Recovery / ADB sideload diagnostics",
             "MTK Preloader diagnostics",
@@ -202,12 +200,11 @@ class MainActivity : Activity() {
                 }
             }
             "Factory reset options / status" -> commandStatus.text =
-                "RESET METHODS\n\n• Fastboot: executable when the target exposes a real Fastboot interface and reports bootloader unlocked. This method can erase userdata.\n• ADB: not yet implemented; requires USB debugging and RSA authorisation.\n• Recovery: diagnostics only; use the target's own authorised recovery menu.\n• Samsung Download Mode / MTK Preloader: no reset command is implemented; these are not generic reset protocols.\n\nNo method bypasses device-owner, financing, KG, Knox or MDM policy."
+                "PROTOCOL CAPABILITY STATUS\n\n• Fastboot: USB bulk transport + getvar/reboot and guarded erase:userdata are implemented. Requires the exact Fastboot interface signature and target acceptance.\n• ADB: interface detection only; ADB packet transport and RSA authentication are not implemented yet.\n• Recovery: no universal USB wipe command. Use the target recovery UI; ADB sideload is for signed update packages, not a generic shell.\n• Samsung Download Mode: Samsung-specific Odin/Download protocol is not implemented. A Samsung VID alone does not prove Download Mode.\n• MTK Preloader/BROM: descriptor candidate detection only. A compatible authorised Download Agent and device-specific secure-boot approval are required; no generic reset packet exists.\n• MTP/PTP: descriptor diagnostics only; file-transfer protocol is not a reset interface.\n\nNo protocol here bypasses device-owner, financing, KG, Knox or MDM policy."
             "Fastboot: factory reset (erase userdata)" -> confirmFastbootReset(device)
-            "Reboot system (ADB authorised)",
-            "Reboot to Recovery (ADB authorised)",
-            "Reboot to Bootloader / Fastboot (ADB authorised)" -> commandStatus.text =
-                "NOT SENT. This operation requires a working ADB transport, USB debugging enabled on the target, and that target's RSA authorisation. A USB descriptor match alone is not an ADB session. Select ADB scan to inspect for the ADB interface."
+            "ADB: connection diagnostics" -> commandStatus.text =
+                if (device != null && matchesMode(device, ScanMode.ADB)) "ADB interface candidate found. This build does not yet complete ADB CNXN/AUTH RSA handshake or issue shell commands. Enable USB debugging and approve this app's host key on the target before an authorised ADB session can exist."
+                else "No ADB interface candidate. ADB normally requires Android booted with USB debugging enabled; select the target's File Transfer/USB mode if needed."
             "Samsung Download Mode diagnostics" -> commandStatus.text =
                 if (device != null && device.vendorId == SAMSUNG_VENDOR_ID)
                     "Samsung USB vendor device is exposed. Current alpha supports descriptor inspection only; it does not send Odin/Download Mode commands or change KG/Knox state."
@@ -329,17 +326,35 @@ class MainActivity : Activity() {
         return false
     }
 
+
+    private fun hasBulkPair(device: UsbDevice): Boolean {
+        for (i in 0 until device.interfaceCount) {
+            val intf = device.getInterface(i)
+            var input = false
+            var output = false
+            for (e in 0 until intf.endpointCount) {
+                val ep = intf.getEndpoint(e)
+                if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                    if (ep.direction == UsbConstants.USB_DIR_IN) input = true
+                    if (ep.direction == UsbConstants.USB_DIR_OUT) output = true
+                }
+            }
+            if (input && output) return true
+        }
+        return false
+    }
+
     private fun matchesMode(device: UsbDevice, mode: ScanMode): Boolean = when (mode) {
         ScanMode.ALL -> true
-        ScanMode.SAMSUNG, ScanMode.DOWNLOAD -> device.vendorId == SAMSUNG_VENDOR_ID
+        ScanMode.SAMSUNG -> device.vendorId == SAMSUNG_VENDOR_ID
+        ScanMode.DOWNLOAD -> device.vendorId == SAMSUNG_VENDOR_ID && hasBulkPair(device)
         ScanMode.MTP -> hasInterface(device, UsbConstants.USB_CLASS_STILL_IMAGE) ||
             hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 1, 1)
         ScanMode.ADB -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x01)
-        ScanMode.MTK -> device.vendorId == MTK_VENDOR_ID ||
-            hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0xFF, 0x00)
-        ScanMode.RECOVERY -> device.vendorId == SAMSUNG_VENDOR_ID ||
-            hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC)
-        ScanMode.FASTBOOT -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC)
+        ScanMode.MTK -> device.vendorId == MTK_VENDOR_ID && hasBulkPair(device)
+        ScanMode.RECOVERY -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x01) ||
+            (device.vendorId == SAMSUNG_VENDOR_ID && hasBulkPair(device))
+        ScanMode.FASTBOOT -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x03) && hasBulkPair(device)
     }
 
     private fun describe(device: UsbDevice): String = buildString {
