@@ -18,6 +18,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.flyfishxu.kadb.usb.KadbUsb
 
 class MainActivity : Activity() {
     private lateinit var usbManager: UsbManager
@@ -26,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var commandStatus: TextView
     private var receiverRegistered = false
     private var selectedMode = ScanMode.ALL
+    private var operationRunning = false
 
     private enum class ScanMode(val label: String) {
         ALL("ALL USB"), SAMSUNG("SAMSUNG"), MTP("MTP / PTP"), ADB("ADB"),
@@ -108,7 +110,7 @@ class MainActivity : Activity() {
             "Request USB access",
             "Factory reset options / status",
             "Fastboot: factory reset (erase userdata)",
-            "ADB: connection diagnostics",
+            "ADB: inspect target (authorised)",
             "Samsung Download Mode diagnostics",
             "Recovery / ADB sideload diagnostics",
             "MTK Preloader diagnostics",
@@ -202,9 +204,7 @@ class MainActivity : Activity() {
             "Factory reset options / status" -> commandStatus.text =
                 "PROTOCOL CAPABILITY STATUS\n\n• Fastboot: USB bulk transport + getvar/reboot and guarded erase:userdata are implemented. Requires the exact Fastboot interface signature and target acceptance.\n• ADB: interface detection only; ADB packet transport and RSA authentication are not implemented yet.\n• Recovery: no universal USB wipe command. Use the target recovery UI; ADB sideload is for signed update packages, not a generic shell.\n• Samsung Download Mode: Samsung-specific Odin/Download protocol is not implemented. A Samsung VID alone does not prove Download Mode.\n• MTK Preloader/BROM: descriptor candidate detection only. A compatible authorised Download Agent and device-specific secure-boot approval are required; no generic reset packet exists.\n• MTP/PTP: descriptor diagnostics only; file-transfer protocol is not a reset interface.\n\nNo protocol here bypasses device-owner, financing, KG, Knox or MDM policy."
             "Fastboot: factory reset (erase userdata)" -> confirmFastbootReset(device)
-            "ADB: connection diagnostics" -> commandStatus.text =
-                if (device != null && matchesMode(device, ScanMode.ADB)) "ADB interface candidate found. This build does not yet complete ADB CNXN/AUTH RSA handshake or issue shell commands. Enable USB debugging and approve this app's host key on the target before an authorised ADB session can exist."
-                else "No ADB interface candidate. ADB normally requires Android booted with USB debugging enabled; select the target's File Transfer/USB mode if needed."
+            "ADB: inspect target (authorised)" -> runAdbDiagnostics(device)
             "Samsung Download Mode diagnostics" -> commandStatus.text =
                 if (device != null && device.vendorId == SAMSUNG_VENDOR_ID)
                     "Samsung USB vendor device is exposed. Current alpha supports descriptor inspection only; it does not send Odin/Download Mode commands or change KG/Knox state."
@@ -246,6 +246,43 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun runAdbDiagnostics(device: UsbDevice?) {
+        if (selectedMode != ScanMode.ADB) {
+            commandStatus.text = "Select ADB mode first. No command was sent."
+            return
+        }
+        if (device == null || !matchesMode(device, ScanMode.ADB)) {
+            commandStatus.text = "No ADB interface is exposed. On the target, enable Developer options and USB debugging, then accept the RSA authorisation prompt. A locked device may not permit this."
+            return
+        }
+        if (!usbManager.hasPermission(device)) {
+            requestPermission(device)
+            commandStatus.text = "Approve Android USB host permission, then retry. This is separate from the target's ADB RSA approval."
+            return
+        }
+        if (operationRunning) {
+            commandStatus.text = "Another USB protocol operation is still running."
+            return
+        }
+        operationRunning = true
+        commandStatus.text = "Starting authenticated ADB session. If this is the first connection, unlock the target and accept its 'Allow USB debugging?' prompt. Waiting for the target..."
+        Thread {
+            val result = try {
+                KadbUsb.create(this, device).use { adb ->
+                    val response = adb.shell("echo JOWI_ADB_CONNECTED; getprop ro.product.manufacturer; getprop ro.product.model; getprop ro.build.version.release; getprop sys.boot_completed; id")
+                    if (response.exitCode != 0) error(response.allOutput)
+                    response.allOutput.ifBlank { "ADB authenticated, but the target returned no diagnostic output." }
+                }
+            } catch (e: Exception) {
+                "ADB connection failed: ${e.message ?: e.javaClass.simpleName}\n\nCheck USB debugging, target-side RSA approval, cable/OTG, and whether another app owns the interface."
+            }
+            runOnUiThread {
+                operationRunning = false
+                commandStatus.text = "ADB RESULT (read-only diagnostics)\n\n$result"
+            }
+        }.start()
+    }
+
     private fun runFastboot(device: UsbDevice?, operation: String) {
         if (selectedMode != ScanMode.FASTBOOT) {
             commandStatus.text = "Select FASTBOOT mode first. These commands are not sent in Samsung Download Mode, Recovery, ADB or MTK modes."
@@ -260,29 +297,41 @@ class MainActivity : Activity() {
             commandStatus.text = "Waiting for Android USB permission. Approve the prompt, then tap the Fastboot command again."
             return
         }
-        try {
-            FastbootUsbClient(usbManager, device).use { client ->
-                val ready = client.connect()
-                val result = when (operation) {
-                    "read" -> listOf("product", "version", "unlocked", "secure").joinToString("\\n") { key ->
-                        "$key: ${runCatching { client.getVariable(key) }.getOrElse { "not reported (${it.message})" }}"
-                    }
-                    "wipe" -> {
-                        val unlocked = runCatching { client.getVariable("unlocked") }.getOrNull()
-                        if (!unlocked.equals("yes", true) && !unlocked.equals("true", true)) {
-                            error("Reset blocked: bootloader did not positively report unlocked=true (reported: ${unlocked ?: "unknown"}).")
-                        }
-                        "Userdata erase: ${client.eraseUserdata()}\n\nThe target may reboot or disconnect after the erase."
-                    }
-                    "reboot" -> client.reboot()
-                    "bootloader" -> client.rebootBootloader()
-                    else -> "Unsupported Fastboot operation."
-                }
-                commandStatus.text = "$ready\\n\\nFastboot result:\\n$result"
-            }
-        } catch (e: Exception) {
-            commandStatus.text = "Fastboot operation failed: ${e.message ?: e.javaClass.simpleName}"
+        if (operationRunning) {
+            commandStatus.text = "Another USB protocol operation is still running."
+            return
         }
+        operationRunning = true
+        commandStatus.text = "Communicating with Fastboot target..."
+        Thread {
+            val resultText = try {
+                FastbootUsbClient(usbManager, device).use { client ->
+                    val ready = client.connect()
+                    val result = when (operation) {
+                        "read" -> listOf("product", "version", "unlocked", "secure").joinToString("\n") { key ->
+                            "$key: ${runCatching { client.getVariable(key) }.getOrElse { "not reported (${it.message})" }}"
+                        }
+                        "wipe" -> {
+                            val unlocked = runCatching { client.getVariable("unlocked") }.getOrNull()
+                            if (!unlocked.equals("yes", true) && !unlocked.equals("true", true)) {
+                                error("Reset blocked: bootloader did not positively report unlocked=true (reported: ${unlocked ?: "unknown"}).")
+                            }
+                            "Userdata erase: ${client.eraseUserdata()}\n\nThe target may reboot or disconnect after the erase."
+                        }
+                        "reboot" -> client.reboot()
+                        "bootloader" -> client.rebootBootloader()
+                        else -> "Unsupported Fastboot operation."
+                    }
+                    "$ready\n\nFastboot result:\n$result"
+                }
+            } catch (e: Exception) {
+                "Fastboot operation failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+            runOnUiThread {
+                operationRunning = false
+                commandStatus.text = resultText
+            }
+        }.start()
     }
 
     private fun scanUsb(message: String = "") {
@@ -352,8 +401,7 @@ class MainActivity : Activity() {
             hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 1, 1)
         ScanMode.ADB -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x01)
         ScanMode.MTK -> device.vendorId == MTK_VENDOR_ID && hasBulkPair(device)
-        ScanMode.RECOVERY -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x01) ||
-            (device.vendorId == SAMSUNG_VENDOR_ID && hasBulkPair(device))
+        ScanMode.RECOVERY -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x01)
         ScanMode.FASTBOOT -> hasInterface(device, UsbConstants.USB_CLASS_VENDOR_SPEC, 0x42, 0x03) && hasBulkPair(device)
     }
 
