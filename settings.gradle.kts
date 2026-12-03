@@ -9,9 +9,15 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        exclusiveContent {
+            forRepository {
+                maven { url = uri("https://jitpack.io") }
+            }
+            filter {
+                includeGroup("com.github.Flyfish233")
+            }
+        }
         mavenCentral()
-        // Kadb 2.1.5 pulls spake2-java from JitPack.
-        maven { url = uri("https://jitpack.io") }
     }
 }
 rootProject.name = "JowiMobileServiceTool"
