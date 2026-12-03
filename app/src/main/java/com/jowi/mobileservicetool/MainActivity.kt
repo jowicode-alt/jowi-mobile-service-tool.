@@ -375,6 +375,7 @@ class MainActivity : Activity() {
         }
     }
 
+    // USB signatures are discovery filters only; each protocol client must validate its own wire response.
     companion object {
         private const val ACTION_USB_PERMISSION = "com.jowi.mobileservicetool.USB_PERMISSION"
         private const val SAMSUNG_VENDOR_ID = 0x04E8
