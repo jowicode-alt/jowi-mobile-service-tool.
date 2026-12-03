@@ -270,8 +270,8 @@ class MainActivity : Activity() {
             val result = try {
                 KadbUsb.create(this, device).use { adb ->
                     val response = adb.shell("echo JOWI_ADB_CONNECTED; getprop ro.product.manufacturer; getprop ro.product.model; getprop ro.build.version.release; getprop sys.boot_completed; id")
-                    if (response.exitCode != 0) error(response.allOutput)
-                    response.allOutput.ifBlank { "ADB authenticated, but the target returned no diagnostic output." }
+                    if (response.exitCode != 0) error(response.output)
+                    response.output.ifBlank { "ADB authenticated, but the target returned no diagnostic output." }
                 }
             } catch (e: Exception) {
                 "ADB connection failed: ${e.message ?: e.javaClass.simpleName}\n\nCheck USB debugging, target-side RSA approval, cable/OTG, and whether another app owns the interface."
