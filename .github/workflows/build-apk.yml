@@ -20,7 +20,9 @@ jobs:
         with:
           packages: platform-tools
       - name: Install Android 17 SDK platform
-        run: sdkmanager "platforms;android-37" "build-tools;37.0.0"
+        run: |
+          sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
+          yes | sdkmanager --licenses
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6'
