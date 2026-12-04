@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.provider.Settings
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
@@ -112,8 +113,11 @@ class MainActivity : Activity() {
             "Fastboot: factory reset (erase userdata)",
             "ADB: inspect target (authorised)",
             "Samsung Download Mode diagnostics",
+            "Samsung: open Download USB interface (probe)",
             "Recovery / ADB sideload diagnostics",
             "MTK Preloader diagnostics",
+            "MTK: open Preloader USB interface (probe)",
+            "KG / MDM: authorised status checklist",
             "MTP / PTP diagnostics",
             "MTP: inspect storage (read-only)",
             "Fastboot: read device variables",
@@ -210,12 +214,15 @@ class MainActivity : Activity() {
                 if (device != null && device.vendorId == SAMSUNG_VENDOR_ID)
                     "Samsung USB vendor device is exposed. Current alpha supports descriptor inspection only; it does not send Odin/Download Mode commands or change KG/Knox state."
                 else "No Samsung USB device is currently exposed in this scan mode. Download Mode uses a Samsung-specific protocol, not ADB."
+            "Samsung: open Download USB interface (probe)" -> runInterfaceProbe(device, ScanMode.DOWNLOAD, "Samsung Download Mode")
+            "KG / MDM: authorised status checklist" -> showKgMdmChecklist()
             "Recovery / ADB sideload diagnostics" -> commandStatus.text =
                 "Possible ADB recovery/sideload interface candidate. The same ff/42/01 USB signature is also used by normal ADB, so only the ADB handshake/banner can distinguish the actual service mode. This app does not install firmware or issue recovery wipe commands."
             "MTK Preloader diagnostics" -> commandStatus.text =
                 if (device != null && (device.vendorId == MTK_VENDOR_ID || selectedMode == ScanMode.MTK))
                     "Possible MediaTek USB interface detected. Identification only. Preloader/BROM availability is device- and timing-dependent; secure boot and authorisation remain enforced."
                 else "No MediaTek Preloader interface is currently exposed. The app cannot force the target into Preloader/BROM mode."
+            "MTK: open Preloader USB interface (probe)" -> runInterfaceProbe(device, ScanMode.MTK, "MediaTek Preloader/BROM")
             "MTP / PTP diagnostics" -> commandStatus.text =
                 "MTP/PTP requires the target phone to expose its media-transfer interface. Select File transfer (MTP) or PTP on the target, unlock it, grant USB permission, then run the read-only storage inspection."
             "MTP: inspect storage (read-only)" -> runMtpInspection(device)
@@ -224,6 +231,52 @@ class MainActivity : Activity() {
             "Fastboot: reboot bootloader" -> runFastboot(device, "bootloader")
             else -> commandStatus.text = "No operation was sent."
         }
+    }
+
+    private fun runInterfaceProbe(device: UsbDevice?, mode: ScanMode, label: String) {
+        if (selectedMode != mode) { commandStatus.text = "Select " + mode.label + " mode first."; return }
+        if (device == null || !matchesMode(device, mode)) { commandStatus.text = "No matching USB interface is exposed."; return }
+        if (!usbManager.hasPermission(device)) { requestPermission(device); commandStatus.text = "USB permission requested. Approve, then retry."; return }
+        if (operationRunning) { commandStatus.text = "Another USB operation is running."; return }
+        operationRunning = true
+        commandStatus.text = "Opening and claiming USB interface..."
+        Thread {
+            val result = try {
+                val conn = usbManager.openDevice(device) ?: error("Android could not open this USB device.")
+                try {
+                    val intf = (0 until device.interfaceCount).map { device.getInterface(it) }.firstOrNull { candidate ->
+                        var input = false; var output = false
+                        for (i in 0 until candidate.endpointCount) {
+                            val ep = candidate.getEndpoint(i)
+                            if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                                if (ep.direction == UsbConstants.USB_DIR_IN) input = true
+                                if (ep.direction == UsbConstants.USB_DIR_OUT) output = true
+                            }
+                        }
+                        input && output
+                    } ?: error("No interface with bulk IN and OUT endpoints.")
+                    check(conn.claimInterface(intf, true)) { "USB interface claim failed; another service may own it." }
+                    try {
+                        "USB INTERFACE PROBE SUCCESS\nService candidate: " + label +
+                            "\nDevice: " + (device.productName ?: "Not reported") +
+                            "\nVID:PID: %04X:%04X".format(device.vendorId, device.productId) +
+                            "\nInterface ID: " + intf.id +
+                            "\nClass/Subclass/Protocol: " + intf.interfaceClass + "/" + intf.interfaceSubclass + "/" + intf.interfaceProtocol +
+                            "\nEndpoints: " + (0 until intf.endpointCount).joinToString {
+                                val ep = intf.getEndpoint(it); (if (ep.direction == UsbConstants.USB_DIR_IN) "IN" else "OUT") + " type=" + ep.type + " packet=" + ep.maxPacketSize
+                            } + "\n\nUSB open/claim/release verified. This is not an Odin/MTK protocol handshake or authorisation check; no command or device change was sent."
+                    } finally { conn.releaseInterface(intf) }
+                } finally { conn.close() }
+            } catch (e: Exception) { "USB interface probe failed: " + (e.message ?: e.javaClass.simpleName) + "\nNo firmware, reset, or management command was sent." }
+            runOnUiThread { operationRunning = false; commandStatus.text = result }
+        }.start()
+    }
+
+    private fun showKgMdmChecklist() {
+        AlertDialog.Builder(this).setTitle("Authorised KG / MDM status check")
+            .setMessage("Use the device owner or organisation’s authorised service account.\n\n1. Check the exact KG/Knox Guard or MDM state on the device or official provider portal.\n2. Confirm ownership and active enrolment/financing agreement.\n3. Request release or policy changes from the enrolled administrator/provider.\n4. Factory reset or firmware reinstall is not proof of release.\n\nThis app cannot query provider backends or change KG/MDM state. This checklist is not a verified status result.")
+            .setPositiveButton("Open Android security settings") { _, _ -> runCatching { startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }.onFailure { commandStatus.text = "Could not open settings: " + it.message } }
+            .setNegativeButton("Close", null).show()
     }
 
     private fun confirmFastbootReset(device: UsbDevice?) {
