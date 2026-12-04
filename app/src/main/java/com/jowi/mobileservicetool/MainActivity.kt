@@ -112,6 +112,10 @@ class MainActivity : Activity() {
             "Factory reset options / status",
             "Fastboot: factory reset (erase userdata)",
             "ADB: inspect target (authorised)",
+            "ADB: list installed packages",
+            "ADB: reboot system",
+            "ADB: reboot recovery",
+            "ADB: reboot bootloader",
             "Samsung Download Mode diagnostics",
             "Samsung: open Download USB interface (probe)",
             "Recovery / ADB sideload diagnostics",
@@ -210,6 +214,10 @@ class MainActivity : Activity() {
                 "PROTOCOL CAPABILITY STATUS\n\n• Fastboot: real USB bulk transport; getvar and reboot commands; confirmation-gated erase:userdata only when the target positively reports unlocked=true.\n• ADB: real USB ADB client with RSA host authentication and read-only shell diagnostics. The target must expose ADB, USB debugging must be enabled, and its RSA prompt must be approved.\n• Recovery: ADB sideload is a restricted update channel, not a generic shell or universal wipe command. Recovery mode cannot be proven from a generic USB descriptor alone.\n• Samsung Download Mode: Samsung-specific Odin/Download protocol is not implemented; Samsung VID plus bulk endpoints is only a candidate signature.\n• MTK Preloader/BROM: candidate inspection only. A compatible authorised Download Agent and device-specific secure-boot approval are required.\n• MTP/PTP: native Android MTP session with read-only storage-volume and root-object inventory; no file modification or reset.\n\nNo protocol here bypasses device-owner, financing, KG, Knox or MDM policy."
             "Fastboot: factory reset (erase userdata)" -> confirmFastbootReset(device)
             "ADB: inspect target (authorised)" -> runAdbDiagnostics(device)
+            "ADB: list installed packages" -> runAdbShellOperation(device, "pm list packages -3", "Installed third-party packages")
+            "ADB: reboot system" -> confirmAdbReboot(device, "reboot")
+            "ADB: reboot recovery" -> confirmAdbReboot(device, "reboot recovery")
+            "ADB: reboot bootloader" -> confirmAdbReboot(device, "reboot bootloader")
             "Samsung Download Mode diagnostics" -> commandStatus.text =
                 if (device != null && device.vendorId == SAMSUNG_VENDOR_ID)
                     "Samsung USB vendor device is exposed. Current alpha supports descriptor inspection only; it does not send Odin/Download Mode commands or change KG/Knox state."
@@ -369,6 +377,34 @@ class MainActivity : Activity() {
                 operationRunning = false
                 commandStatus.text = "ADB RESULT (read-only diagnostics)\n\n$result"
             }
+        }.start()
+    }
+
+
+    private fun confirmAdbReboot(device: UsbDevice?, command: String) {
+        if (selectedMode != ScanMode.ADB) { commandStatus.text = "Select ADB mode first."; return }
+        AlertDialog.Builder(this).setTitle("Confirm ADB reboot")
+            .setMessage("Send authorised ADB command: " + command + "? Unsaved work may be lost.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Reboot") { _, _ -> runAdbShellOperation(device, command, "ADB reboot") }.show()
+    }
+
+    private fun runAdbShellOperation(device: UsbDevice?, shellCommand: String, title: String) {
+        if (selectedMode != ScanMode.ADB) { commandStatus.text = "Select ADB mode first. No command sent."; return }
+        if (device == null || !matchesMode(device, ScanMode.ADB)) { commandStatus.text = "No ADB interface exposed. No command sent."; return }
+        if (!usbManager.hasPermission(device)) { requestPermission(device); commandStatus.text = "Approve USB host access, then retry."; return }
+        if (operationRunning) { commandStatus.text = "Another operation is running."; return }
+        operationRunning = true
+        commandStatus.text = "Executing authorised ADB operation: " + title
+        Thread {
+            val result = try {
+                KadbUsb.create(this, device).use { adb ->
+                    val response = adb.shell(shellCommand)
+                    if (response.exitCode != 0) error("Target rejected command (exit " + response.exitCode + "): " + response.output)
+                    response.output.ifBlank { "Command accepted. Target may disconnect or reboot." }
+                }
+            } catch (e: Exception) { "ADB operation failed: " + (e.message ?: e.javaClass.simpleName) }
+            runOnUiThread { operationRunning = false; commandStatus.text = title + " RESULT\n\n" + result }
         }.start()
     }
 
