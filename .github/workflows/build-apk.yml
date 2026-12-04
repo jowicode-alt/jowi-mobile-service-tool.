@@ -23,5 +23,17 @@ jobs:
           sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
           yes | sdkmanager --licenses
       - uses: gradle/actions/setup-gradle@v4
+      - name: Inspect Brokkr Samsung Download Mode reference
+        run: |
+          unzip -q brokkr-flash-2.4.8.zip -d /tmp/brokkr
+          for f in \\
+            src/app/download_mode.cpp src/app/download_mode.hpp src/app/samsung_usb.hpp \\
+            src/protocol/odin/odin_cmd.cpp src/protocol/odin/odin_cmd.hpp \\
+            src/protocol/odin/odin_wire.hpp src/protocol/odin/flash.cpp \\
+            src/protocol/odin/pit.cpp src-jni/brokkr_android_jni.cpp \\
+            src/platform/android/libusb_transport.cpp CMakeLists.txt; do
+            echo "===== BROKKR/$f ====="
+            sed -n '1,260p' "/tmp/brokkr/brokkr-flash-2.4.8/$f"
+          done
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
