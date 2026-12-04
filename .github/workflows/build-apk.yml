@@ -28,7 +28,8 @@ jobs:
           python3 - <<'PY'
           import zipfile
           z=zipfile.ZipFile('brokkr-flash-2.4.8.zip')
-          names=['brokkr-flash-2.4.8/src/protocol/odin/flash.cpp','brokkr-flash-2.4.8/src/protocol/odin/flash.hpp','brokkr-flash-2.4.8/src/protocol/odin/odin_cmd.cpp','brokkr-flash-2.4.8/src/protocol/odin/odin_cmd.hpp','brokkr-flash-2.4.8/src/protocol/odin/odin_wire.hpp','brokkr-flash-2.4.8/src/protocol/odin/pit_transfer.cpp','brokkr-flash-2.4.8/src-jni/brokkr_android_jni.cpp','brokkr-flash-2.4.8/CMakeLists.txt']
+          names=['brokkr-flash-2.4.8/src/protocol/odin/flash.cpp','brokkr-flash-2.4.8/src/protocol/odin/flash.hpp','brokkr-flash-2.4.8/src/protocol/odin/odin_cmd.cpp','brokkr-flash-2.4.8/src/protocol/odin/odin_cmd.hpp','brokkr-flash-2.4.8/src/protocol/odin/odin_wire.hpp','brokkr-flash-2.4.8/src/protocol/odin/pit_transfer.cpp','brokkr-flash-2.4.8/src/protocol/odin/pit.cpp','brokkr-flash-2.4.8/src/protocol/odin/odin_cmd.hpp','brokkr-flash-2.4.8/src/protocol/odin/group_flasher.cpp','brokkr-flash-2.4.8/src-jni/brokkr_android_jni.cpp','brokkr-flash-2.4.8/CMakeLists.txt']
+          print('ARCHIVE LICENSE/NOTICE FILES:', [n for n in z.namelist() if any(k in n.lower() for k in ('license','copying','notice','readme'))])
           for name in names:
               print('\\n===== '+name+' =====')
               try: print(z.read(name).decode('utf-8'))
