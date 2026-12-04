@@ -322,44 +322,6 @@ class MainActivity : Activity() {
         }.start()
     }
 
-        if (selectedMode != ScanMode.DOWNLOAD) {
-            commandStatus.text = "Select DOWNLOAD MODE first. No Odin command was sent."
-            return
-        }
-        if (device == null || device.vendorId != SAMSUNG_VENDOR_ID) {
-            commandStatus.text = "No Samsung Download Mode device is exposed. No operation started."
-            return
-        }
-        if (!usbManager.hasPermission(device)) {
-            requestPermission(device)
-            commandStatus.text = "Approve Android USB permission, then retry PIT read."
-            return
-        }
-        if (operationRunning) { commandStatus.text = "Another USB operation is running."; return }
-        operationRunning = true
-        commandStatus.text = "Connecting to Odin and reading the device PIT table. No write command will be sent..."
-        Thread {
-            val result = runCatching {
-                SamsungOdinUsbClient(usbManager, device).use { it.readPit() }
-            }
-            runOnUiThread {
-                operationRunning = false
-                val pit = result.getOrElse {
-                    commandStatus.text = "Odin PIT read failed: ${it.message ?: it.javaClass.simpleName}\nNo firmware, PIT or partition was written."
-                    return@runOnUiThread
-                }
-                pendingOdinPit = pit
-                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/octet-stream"
-                    putExtra(Intent.EXTRA_TITLE, "samsung-download-mode.pit")
-                }
-                commandStatus.text = "PIT read successfully (${pit.size} bytes). Choose where to save the read-only dump."
-                startActivityForResult(intent, REQ_ODIN_PIT_SAVE)
-            }
-        }.start()
-    }
-
     private fun showKgMdmChecklist() {
         AlertDialog.Builder(this).setTitle("Authorised KG / MDM status check")
             .setMessage("Use the device owner or organisation’s authorised service account.\n\n1. Check the exact KG/Knox Guard or MDM state on the device or official provider portal.\n2. Confirm ownership and active enrolment/financing agreement.\n3. Request release or policy changes from the enrolled administrator/provider.\n4. Factory reset or firmware reinstall is not proof of release.\n\nThis app cannot query provider backends or change KG/MDM state. This checklist is not a verified status result.")
