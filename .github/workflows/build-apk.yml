@@ -22,6 +22,19 @@ jobs:
         run: |
           sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
           yes | sdkmanager --licenses
+      - name: Inspect supplied Brokkr protocol reference (temporary)
+        run: |
+          root=brokkr-flash-2.4.8
+          echo "=== ARCHIVE LICENSE ==="
+          unzip -p brokkr-flash-2.4.8.zip "$root/LICENSE" | head -100
+          echo "=== ODIN WIRE HEADER ==="
+          unzip -p brokkr-flash-2.4.8.zip "$root/src/protocol/odin/odin_wire.hpp"
+          echo "=== ODIN COMMAND HEADER ==="
+          unzip -p brokkr-flash-2.4.8.zip "$root/src/protocol/odin/odin_cmd.hpp"
+          echo "=== DOWNLOAD MODE FLOW ==="
+          unzip -p brokkr-flash-2.4.8.zip "$root/src/app/download_mode.cpp" | head -260
+          echo "=== PIT PARSER STRUCTURES ==="
+          unzip -p brokkr-flash-2.4.8.zip "$root/src/protocol/odin/pit.hpp" | head -240
       - uses: gradle/actions/setup-gradle@v4
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
