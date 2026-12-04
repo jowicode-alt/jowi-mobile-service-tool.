@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private var pendingMtpClient: MtpUsbClient? = null
     private var pendingMtpObject: MtpUsbClient.TransferableObject? = null
     private var pendingMtpUpload = false
+    private var pendingOdinPit: ByteArray? = null
 
     private enum class ScanMode(val label: String) {
         ALL("ALL USB"), SAMSUNG("SAMSUNG"), MTP("MTP / PTP"), ADB("ADB"),
@@ -124,6 +125,7 @@ class MainActivity : Activity() {
             "Samsung Download Mode diagnostics",
             "Samsung: open Download USB interface (probe)",
             "Samsung Odin: test ODIN/LOKE handshake",
+            "Samsung Odin: read and export PIT",
             "Recovery / ADB sideload diagnostics",
             "MTK Preloader diagnostics",
             "MTK: open Preloader USB interface (probe)",
@@ -232,6 +234,7 @@ class MainActivity : Activity() {
                 else "No Samsung USB device is currently exposed in this scan mode. Download Mode uses a Samsung-specific protocol, not ADB."
             "Samsung: open Download USB interface (probe)" -> runInterfaceProbe(device, ScanMode.DOWNLOAD, "Samsung Download Mode")
             "Samsung Odin: test ODIN/LOKE handshake" -> runSamsungOdinIdentify(device)
+            "Samsung Odin: read and export PIT" -> runSamsungOdinReadPit(device)
             "KG / MDM: authorised status checklist" -> showKgMdmChecklist()
             "Recovery / ADB sideload diagnostics" -> commandStatus.text =
                 "Possible ADB recovery/sideload interface candidate. The same ff/42/01 USB signature is also used by normal ADB, so only the ADB handshake/banner can distinguish the actual service mode. This app does not install firmware or issue recovery wipe commands."
@@ -318,6 +321,50 @@ class MainActivity : Activity() {
             runOnUiThread {
                 operationRunning = false
                 commandStatus.text = result
+            }
+        }.start()
+    }
+
+    private fun runSamsungOdinReadPit(device: UsbDevice?) {
+        if (selectedMode != ScanMode.DOWNLOAD) {
+            commandStatus.text = "Select DOWNLOAD MODE first. No Odin command was sent."
+            return
+        }
+        if (device == null || device.vendorId != SAMSUNG_VENDOR_ID) {
+            commandStatus.text = "No Samsung Download Mode device is exposed."
+            return
+        }
+        if (!usbManager.hasPermission(device)) {
+            requestPermission(device)
+            commandStatus.text = "Approve Android USB permission, then retry PIT read."
+            return
+        }
+        if (operationRunning) { commandStatus.text = "Another USB operation is running."; return }
+        operationRunning = true
+        commandStatus.text = "Negotiating Odin and retrieving the read-only PIT table..."
+        Thread {
+            val client = SamsungOdinUsbClient(usbManager, device)
+            val result = try {
+                client.readPit()
+            } catch (e: Exception) {
+                null
+            } finally {
+                client.close()
+            }
+            runOnUiThread {
+                operationRunning = false
+                if (result == null) {
+                    commandStatus.text = "Odin PIT retrieval failed. Check Download Mode connection and device response. No firmware or partition was written."
+                    return@runOnUiThread
+                }
+                pendingOdinPit = result
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_TITLE, "samsung-download-mode.pit")
+                }
+                commandStatus.text = "PIT received and validated (${result.size} bytes). Choose where to save it."
+                startActivityForResult(intent, REQ_ODIN_PIT_SAVE)
             }
         }.start()
     }
@@ -466,6 +513,27 @@ class MainActivity : Activity() {
     @Deprecated("Legacy activity result API is retained for API 26 compatibility.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_ODIN_PIT_SAVE) {
+            val pit = pendingOdinPit
+            pendingOdinPit = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null || pit == null) {
+                commandStatus.text = "PIT export cancelled. The device was not modified."
+                return
+            }
+            operationRunning = true
+            Thread {
+                val result = try {
+                    contentResolver.openOutputStream(uri)?.use { it.write(pit) }
+                        ?: error("Could not open the selected destination.")
+                    "PIT export complete: ${pit.size} bytes saved."
+                } catch (e: Exception) {
+                    "PIT export failed: ${e.message ?: e.javaClass.simpleName}"
+                }
+                runOnUiThread { operationRunning = false; commandStatus.text = result }
+            }.start()
+            return
+        }
         if (requestCode != REQ_MTP_DOWNLOAD && requestCode != REQ_MTP_UPLOAD) return
         val client = pendingMtpClient
         pendingMtpClient = null
@@ -735,5 +803,6 @@ class MainActivity : Activity() {
         private const val MTK_VENDOR_ID = 0x0E8D
         private const val REQ_MTP_DOWNLOAD = 7101
         private const val REQ_MTP_UPLOAD = 7102
+        private const val REQ_ODIN_PIT_SAVE = 7103
     }
 }
