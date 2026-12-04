@@ -311,12 +311,15 @@ class MainActivity : Activity() {
         }
         if (operationRunning) { commandStatus.text = "Another USB operation is running."; return }
         operationRunning = true
-        commandStatus.text = "Starting real Samsung Odin/LOKE handshake and read-only session negotiation..."
+        commandStatus.text = "Starting ODIN handshake and protocol negotiation..."
         Thread {
+            val client = SamsungOdinUsbClient(usbManager, device)
             val result = try {
-                SamsungOdinUsbClient(usbManager, device).identify()
+                client.identify()
             } catch (e: Exception) {
-                "Samsung Odin protocol connection failed: ${e.message ?: e.javaClass.simpleName}\nNo firmware or partition was written."
+                "Samsung Odin connection failed: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                client.close()
             }
             runOnUiThread {
                 operationRunning = false
