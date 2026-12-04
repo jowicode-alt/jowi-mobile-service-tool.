@@ -25,3 +25,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
+      - name: Upload installable APK for live device testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: JOWI-MOBILE-SERVICE-TOOL-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
