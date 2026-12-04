@@ -484,7 +484,7 @@ class MainActivity : Activity() {
                     checkNotNull(pfd) { "Could not open the selected document." }
                     if (requestCode == REQ_MTP_DOWNLOAD) {
                         val obj = checkNotNull(pendingMtpObject)
-                        client.exportObject(obj.info.handle, pfd)
+                        client.exportObject(obj.info.objectHandle, pfd)
                     } else {
                         val name = queryDisplayName(uri) ?: "upload.bin"
                         val size = querySize(uri) ?: error("Selected file size is unavailable; cannot safely start MTP upload.")
