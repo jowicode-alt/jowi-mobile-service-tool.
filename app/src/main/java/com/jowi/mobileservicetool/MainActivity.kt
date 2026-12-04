@@ -118,6 +118,7 @@ class MainActivity : Activity() {
             "ADB: reboot bootloader",
             "Samsung Download Mode diagnostics",
             "Samsung: open Download USB interface (probe)",
+            "Samsung Odin: connect and identify (protocol)",
             "Recovery / ADB sideload diagnostics",
             "MTK Preloader diagnostics",
             "MTK: open Preloader USB interface (probe)",
@@ -223,6 +224,7 @@ class MainActivity : Activity() {
                     "Samsung USB vendor device is exposed. Current alpha supports descriptor inspection only; it does not send Odin/Download Mode commands or change KG/Knox state."
                 else "No Samsung USB device is currently exposed in this scan mode. Download Mode uses a Samsung-specific protocol, not ADB."
             "Samsung: open Download USB interface (probe)" -> runInterfaceProbe(device, ScanMode.DOWNLOAD, "Samsung Download Mode")
+            "Samsung Odin: connect and identify (protocol)" -> runSamsungOdinIdentify(device)
             "KG / MDM: authorised status checklist" -> showKgMdmChecklist()
             "Recovery / ADB sideload diagnostics" -> commandStatus.text =
                 "Possible ADB recovery/sideload interface candidate. The same ff/42/01 USB signature is also used by normal ADB, so only the ADB handshake/banner can distinguish the actual service mode. This app does not install firmware or issue recovery wipe commands."
@@ -277,6 +279,37 @@ class MainActivity : Activity() {
                 } finally { conn.close() }
             } catch (e: Exception) { "USB interface probe failed: " + (e.message ?: e.javaClass.simpleName) + "\nNo firmware, reset, or management command was sent." }
             runOnUiThread { operationRunning = false; commandStatus.text = result }
+        }.start()
+    }
+
+
+    private fun runSamsungOdinIdentify(device: UsbDevice?) {
+        if (selectedMode != ScanMode.DOWNLOAD) {
+            commandStatus.text = "Select DOWNLOAD MODE first. No Odin command was sent."
+            return
+        }
+        if (device == null || device.vendorId != SAMSUNG_VENDOR_ID) {
+            commandStatus.text = "No Samsung USB device is exposed. Put the phone in Download Mode and reconnect."
+            return
+        }
+        if (!usbManager.hasPermission(device)) {
+            requestPermission(device)
+            commandStatus.text = "Approve Android USB permission, then retry the Odin connection."
+            return
+        }
+        if (operationRunning) { commandStatus.text = "Another USB operation is running."; return }
+        operationRunning = true
+        commandStatus.text = "Starting real Samsung Odin/LOKE handshake and read-only session negotiation..."
+        Thread {
+            val result = try {
+                SamsungOdinUsbClient(usbManager, device).use { it.identify() }
+            } catch (e: Exception) {
+                "Samsung Odin protocol connection failed: ${e.message ?: e.javaClass.simpleName}\nNo firmware or partition was written."
+            }
+            runOnUiThread {
+                operationRunning = false
+                commandStatus.text = result
+            }
         }.start()
     }
 
