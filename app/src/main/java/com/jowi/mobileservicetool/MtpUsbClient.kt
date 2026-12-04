@@ -54,22 +54,12 @@ class MtpUsbClient(
                 report.appendLine("Free: ${info.freeSpace} bytes")
             }
 
-            val handles = client.getObjectHandles(storageId, 0, 0) ?: intArrayOf()
-            report.appendLine("Root objects: ${handles.size}")
-            if (handles.isNotEmpty()) {
-                report.appendLine("Root object listing (name • type • size):")
-                handles.take(MAX_ROOT_OBJECTS).forEach { handle ->
-                    val objectInfo = client.getObjectInfo(handle)
-                    val name = objectInfo?.name ?: "(metadata unavailable)"
-                    val kind = if (objectInfo?.format == MTP_FORMAT_ASSOCIATION) "Folder" else "File"
-                    val size = objectInfo?.compressedSizeLong ?: 0L
-                    report.appendLine(" • $name • $kind • ${formatBytes(size)}")
-                    totalListed++
-                }
-                if (handles.size > MAX_ROOT_OBJECTS) {
-                    report.appendLine(" • ... ${handles.size - MAX_ROOT_OBJECTS} more root objects (listing capped)")
-                }
-            }
+            report.appendLine("Directory listing (bounded, read-only):")
+            val seen = HashSet<Int>()
+            val listed = intArrayOf(0)
+            listDirectory(client, storageId, 0, 0, "", report, seen, listed)
+            report.appendLine("Objects listed in this storage: ${listed[0]}")
+
         }
         report.appendLine()
         report.appendLine("Object metadata listed: $totalListed")
@@ -78,6 +68,35 @@ class MtpUsbClient(
             report.appendLine("The MTP session opened, but the target exposed no storage volumes.")
         }
         return report.toString()
+    }
+
+
+    private fun listDirectory(
+        client: MtpDevice,
+        storageId: Int,
+        parentHandle: Int,
+        depth: Int,
+        path: String,
+        report: StringBuilder,
+        seen: MutableSet<Int>,
+        listed: IntArray
+    ) {
+        if (depth > MAX_DEPTH || listed[0] >= MAX_OBJECTS) return
+        val handles = client.getObjectHandles(storageId, 0, parentHandle) ?: return
+        for (handle in handles) {
+            if (listed[0] >= MAX_OBJECTS || !seen.add(handle)) break
+            val info = client.getObjectInfo(handle)
+            listed[0]++
+            val name = info?.name ?: "(metadata unavailable)"
+            val folder = info?.format == MTP_FORMAT_ASSOCIATION
+            val size = info?.compressedSizeLong ?: 0L
+            val displayPath = if (path.isEmpty()) name else "$path/$name"
+            report.appendLine("  ".repeat(depth) + "• $displayPath • ${if (folder) "Folder" else "File"} • ${formatBytes(size)}")
+            if (folder && depth < MAX_DEPTH) {
+                listDirectory(client, storageId, handle, depth + 1, displayPath, report, seen, listed)
+            }
+        }
+        if (listed[0] >= MAX_OBJECTS) report.appendLine("  Listing stopped at the safety cap of $MAX_OBJECTS objects.")
     }
 
     private fun formatBytes(bytes: Long): String {
@@ -103,7 +122,8 @@ class MtpUsbClient(
     }
 
     companion object {
-        private const val MAX_ROOT_OBJECTS = 120
+        private const val MAX_OBJECTS = 500
+        private const val MAX_DEPTH = 4
         private const val MTP_FORMAT_ASSOCIATION = 0x3001
     }
 }
