@@ -22,13 +22,6 @@ jobs:
         run: |
           sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
           yes | sdkmanager --licenses
-      - name: Inspect Brokkr Odin reference sources (temporary)
-        run: |
-          unzip -p brokkr-flash-2.4.8.zip brokkr-flash-2.4.8/src/protocol/odin/odin_cmd.hpp
-          unzip -p brokkr-flash-2.4.8.zip brokkr-flash-2.4.8/src/protocol/odin/odin_wire.hpp
-          unzip -p brokkr-flash-2.4.8.zip brokkr-flash-2.4.8/src/protocol/odin/pit_transfer.cpp
-          unzip -p brokkr-flash-2.4.8.zip brokkr-flash-2.4.8/src/protocol/odin/flash.cpp
-          unzip -p brokkr-flash-2.4.8.zip brokkr-flash-2.4.8/src/app/download_mode.cpp
       - uses: gradle/actions/setup-gradle@v4
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
