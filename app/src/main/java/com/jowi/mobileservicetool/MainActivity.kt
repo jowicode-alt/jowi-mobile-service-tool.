@@ -230,7 +230,7 @@ class MainActivity : Activity() {
             "ADB: reboot bootloader" -> confirmAdbReboot(device, "reboot bootloader")
             "Samsung Download Mode diagnostics" -> commandStatus.text =
                 if (device != null && device.vendorId == SAMSUNG_VENDOR_ID)
-                    "Samsung USB vendor device is exposed. Current alpha supports descriptor inspection only; it does not send Odin/Download Mode commands or change KG/Knox state."
+                    "Samsung USB device is exposed. Use Odin connect/identify to validate the ODIN/LOKE protocol, or read PIT to export the partition table. Firmware flashing is not enabled. KG/Knox state is not changed."
                 else "No Samsung USB device is currently exposed in this scan mode. Download Mode uses a Samsung-specific protocol, not ADB."
             "Samsung: open Download USB interface (probe)" -> runInterfaceProbe(device, ScanMode.DOWNLOAD, "Samsung Download Mode")
             "Samsung Odin: connect and identify (protocol)" -> runSamsungOdinIdentify(device)
