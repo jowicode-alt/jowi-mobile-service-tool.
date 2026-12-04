@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private var pendingMtpClient: MtpUsbClient? = null
     private var pendingMtpObject: MtpUsbClient.TransferableObject? = null
     private var pendingMtpUpload = false
+    private var pendingOdinPit: ByteArray? = null
 
     private enum class ScanMode(val label: String) {
         ALL("ALL USB"), SAMSUNG("SAMSUNG"), MTP("MTP / PTP"), ADB("ADB"),
@@ -124,6 +125,7 @@ class MainActivity : Activity() {
             "Samsung Download Mode diagnostics",
             "Samsung: open Download USB interface (probe)",
             "Samsung Odin: connect and identify (protocol)",
+            "Samsung Odin: read PIT (read-only)",
             "Recovery / ADB sideload diagnostics",
             "MTK Preloader diagnostics",
             "MTK: open Preloader USB interface (probe)",
@@ -219,7 +221,7 @@ class MainActivity : Activity() {
                 }
             }
             "Factory reset options / status" -> commandStatus.text =
-                "PROTOCOL CAPABILITY STATUS\n\n• Fastboot: real USB bulk transport; getvar and reboot commands; confirmation-gated erase:userdata only when the target positively reports unlocked=true.\n• ADB: real USB ADB client with RSA host authentication and read-only shell diagnostics. The target must expose ADB, USB debugging must be enabled, and its RSA prompt must be approved.\n• Recovery: ADB sideload is a restricted update channel, not a generic shell or universal wipe command. Recovery mode cannot be proven from a generic USB descriptor alone.\n• Samsung Download Mode: Samsung-specific Odin/Download protocol is not implemented; Samsung VID plus bulk endpoints is only a candidate signature.\n• MTK Preloader/BROM: candidate inspection only. A compatible authorised Download Agent and device-specific secure-boot approval are required.\n• MTP/PTP: native Android MTP session with read-only storage-volume and root-object inventory; no file modification or reset.\n\nNo protocol here bypasses device-owner, financing, KG, Knox or MDM policy."
+                "PROTOCOL CAPABILITY STATUS\n\n• Fastboot: real USB bulk transport; getvar and reboot commands; confirmation-gated erase:userdata only when the target positively reports unlocked=true.\n• ADB: real USB ADB client with RSA host authentication and read-only shell diagnostics. The target must expose ADB, USB debugging must be enabled, and its RSA prompt must be approved.\n• Recovery: ADB sideload is a restricted update channel, not a generic shell or universal wipe command. Recovery mode cannot be proven from a generic USB descriptor alone.\n• Samsung Download Mode: Brokkr-referenced ODIN/LOKE handshake, protocol negotiation and read-only PIT retrieval are implemented; firmware flashing remains disabled until firmware/PIT validation and device testing are complete.\n• MTK Preloader/BROM: candidate inspection only. A compatible authorised Download Agent and device-specific secure-boot approval are required.\n• MTP/PTP: native Android MTP session with read-only storage-volume and root-object inventory; no file modification or reset.\n\nNo protocol here bypasses device-owner, financing, KG, Knox or MDM policy."
             "Fastboot: factory reset (erase userdata)" -> confirmFastbootReset(device)
             "ADB: inspect target (authorised)" -> runAdbDiagnostics(device)
             "ADB: list installed packages" -> runAdbShellOperation(device, "pm list packages -3", "Installed third-party packages")
@@ -232,6 +234,7 @@ class MainActivity : Activity() {
                 else "No Samsung USB device is currently exposed in this scan mode. Download Mode uses a Samsung-specific protocol, not ADB."
             "Samsung: open Download USB interface (probe)" -> runInterfaceProbe(device, ScanMode.DOWNLOAD, "Samsung Download Mode")
             "Samsung Odin: connect and identify (protocol)" -> runSamsungOdinIdentify(device)
+            "Samsung Odin: read PIT (read-only)" -> runSamsungOdinReadPit(device)
             "KG / MDM: authorised status checklist" -> showKgMdmChecklist()
             "Recovery / ADB sideload diagnostics" -> commandStatus.text =
                 "Possible ADB recovery/sideload interface candidate. The same ff/42/01 USB signature is also used by normal ADB, so only the ADB handshake/banner can distinguish the actual service mode. This app does not install firmware or issue recovery wipe commands."
@@ -318,6 +321,45 @@ class MainActivity : Activity() {
             runOnUiThread {
                 operationRunning = false
                 commandStatus.text = result
+            }
+        }.start()
+    }
+
+    private fun runSamsungOdinReadPit(device: UsbDevice?) {
+        if (selectedMode != ScanMode.DOWNLOAD) {
+            commandStatus.text = "Select DOWNLOAD MODE first. No Odin command was sent."
+            return
+        }
+        if (device == null || device.vendorId != SAMSUNG_VENDOR_ID) {
+            commandStatus.text = "No Samsung Download Mode device is exposed. No operation started."
+            return
+        }
+        if (!usbManager.hasPermission(device)) {
+            requestPermission(device)
+            commandStatus.text = "Approve Android USB permission, then retry PIT read."
+            return
+        }
+        if (operationRunning) { commandStatus.text = "Another USB operation is running."; return }
+        operationRunning = true
+        commandStatus.text = "Connecting to Odin and reading the device PIT table. No write command will be sent..."
+        Thread {
+            val result = runCatching {
+                SamsungOdinUsbClient(usbManager, device).use { it.readPit() }
+            }
+            runOnUiThread {
+                operationRunning = false
+                val pit = result.getOrElse {
+                    commandStatus.text = "Odin PIT read failed: ${it.message ?: it.javaClass.simpleName}\nNo firmware, PIT or partition was written."
+                    return@runOnUiThread
+                }
+                pendingOdinPit = pit
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_TITLE, "samsung-download-mode.pit")
+                }
+                commandStatus.text = "PIT read successfully (${pit.size} bytes). Choose where to save the read-only dump."
+                startActivityForResult(intent, REQ_ODIN_PIT_SAVE)
             }
         }.start()
     }
@@ -466,6 +508,28 @@ class MainActivity : Activity() {
     @Deprecated("Legacy activity result API is retained for API 26 compatibility.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_ODIN_PIT_SAVE) {
+            val pit = pendingOdinPit
+            pendingOdinPit = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null || pit == null) {
+                commandStatus.text = "PIT export cancelled. The device was not modified."
+                return
+            }
+            operationRunning = true
+            commandStatus.text = "Saving read-only PIT dump..."
+            Thread {
+                val result = try {
+                    contentResolver.openOutputStream(uri)?.use { it.write(pit) }
+                        ?: error("Could not open the selected destination.")
+                    "PIT export complete: ${pit.size} bytes saved. This was a read-only operation."
+                } catch (e: Exception) {
+                    "PIT export failed: ${e.message ?: e.javaClass.simpleName}"
+                }
+                runOnUiThread { operationRunning = false; commandStatus.text = result }
+            }.start()
+            return
+        }
         if (requestCode != REQ_MTP_DOWNLOAD && requestCode != REQ_MTP_UPLOAD) return
         val client = pendingMtpClient
         pendingMtpClient = null
@@ -735,5 +799,6 @@ class MainActivity : Activity() {
         private const val MTK_VENDOR_ID = 0x0E8D
         private const val REQ_MTP_DOWNLOAD = 7101
         private const val REQ_MTP_UPLOAD = 7102
+        private const val REQ_ODIN_PIT_SAVE = 7103
     }
 }
