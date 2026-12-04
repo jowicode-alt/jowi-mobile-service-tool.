@@ -60,6 +60,7 @@ class MtpUsbClient(
             val seen = HashSet<Int>()
             val listed = intArrayOf(0)
             listDirectory(client, storageId, 0, 0, "", report, seen, listed)
+            totalListed += listed[0]
             report.appendLine("Objects listed in this storage: ${listed[0]}")
 
         }
