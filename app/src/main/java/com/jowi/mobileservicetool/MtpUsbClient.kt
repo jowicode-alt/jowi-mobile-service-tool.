@@ -5,6 +5,8 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.mtp.MtpDevice
 import android.mtp.MtpObjectInfo
+import android.os.ParcelFileDescriptor
+import android.os.Build
 import java.util.Locale
 
 /**
@@ -70,6 +72,28 @@ class MtpUsbClient(
         return report.toString()
     }
 
+
+    /** Export one object to a caller-selected document descriptor (Android API 24+). */
+    fun exportObject(objectHandle: Int, destination: ParcelFileDescriptor): String {
+        check(Build.VERSION.SDK_INT >= 24) { "Descriptor-based MTP export requires Android 7.0 or newer." }
+        val client = mtp ?: error("Open the MTP session before transferring.")
+        val info = client.getObjectInfo(objectHandle) ?: error("MTP object handle $objectHandle was not found.")
+        check(info.format != MTP_FORMAT_ASSOCIATION) { "Select a file, not a directory." }
+        check(client.importFile(objectHandle, destination)) { "MTP export failed for ${info.name}." }
+        return "MTP DOWNLOAD COMPLETE\\n${info.name}\\n${info.compressedSizeLong} bytes copied from the phone."
+    }
+
+    /** Upload a local file as a new MTP object in a selected target directory (Android API 24+). */
+    fun uploadObject(storageId: Int, parentHandle: Int, displayName: String, format: Int, sizeBytes: Long, source: ParcelFileDescriptor): String {
+        check(Build.VERSION.SDK_INT >= 24) { "MTP upload requires Android 7.0 or newer." }
+        require(displayName.isNotBlank() && !displayName.contains("/") && !displayName.contains("\\")) { "A valid single file name is required." }
+        require(sizeBytes >= 0L) { "File size is unavailable or invalid." }
+        val client = mtp ?: error("Open the MTP session before transferring.")
+        val metadata = MtpObjectInfo.Builder().setStorageId(storageId).setParent(parentHandle).setName(displayName).setFormat(format).setCompressedSize(sizeBytes).build()
+        val created = client.sendObjectInfo(metadata) ?: error("The target rejected the new MTP object metadata.")
+        check(client.sendObject(created.objectHandle, sizeBytes, source)) { "MTP upload data transfer failed. Inspect the target for an incomplete file before retrying." }
+        return "MTP UPLOAD COMPLETE\\n$displayName\\n$sizeBytes bytes sent to storage ID $storageId."
+    }
 
     private fun listDirectory(
         client: MtpDevice,
