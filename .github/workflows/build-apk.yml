@@ -23,27 +23,5 @@ jobs:
           sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
           yes | sdkmanager --licenses
       - uses: gradle/actions/setup-gradle@v4
-      - name: Inspect Brokkr Android integration contract
-        shell: bash
-        run: |
-          set -euo pipefail
-          unzip -q brokkr-flash-2.4.8.zip -d /tmp/brokkr
-          root=/tmp/brokkr/brokkr-flash-2.4.8
-          echo "=== LICENSE FILES ==="
-          find "$root" -maxdepth 2 -iname '*license*' -o -iname 'copying*'
-          echo "=== JNI BINDINGS ==="
-          grep -nE 'JNIEXPORT|RegisterNatives|Java_|native[A-Z_]' "$root/src-jni/brokkr_android_jni.cpp" | head -100 || true
-          echo "=== ANDROID CMAKE TARGETS ==="
-          grep -nE 'add_library\(|target_link_libraries\(|BROKKR_ANDROID_LIBUSB_TARGET|CMAKE_CXX_STANDARD' "$root/CMakeLists.txt"
-          echo "=== ODIN API IMPLEMENTATION ==="
-          sed -n '1,520p' "$root/src/protocol/odin/odin_cmd.cpp"
-          echo "=== PIT TRANSFER IMPLEMENTATION ==="
-          sed -n '1,420p' "$root/src/protocol/odin/pit_transfer.cpp"
-          echo "=== FLASH SESSION IMPLEMENTATION ==="
-          sed -n '1,520p' "$root/src/protocol/odin/flash.cpp"
-          echo "=== JNI NATIVE ENTRY POINTS ==="
-          sed -n '620,760p' "$root/src-jni/brokkr_android_jni.cpp"
-          echo "=== LIBUSB SOURCES IN ARCHIVE ==="
-          unzip -Z1 brokkr-flash-2.4.8.zip | grep -iE 'libusb|license|copying' | head -80 || true
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
