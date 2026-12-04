@@ -76,6 +76,9 @@ class MtpUsbClient(
 
     data class TransferableObject(val storageId: Int, val info: MtpObjectInfo)
 
+    fun firstStorageId(): Int = (mtp?.storageIds ?: intArrayOf()).firstOrNull()
+        ?: error("The phone exposed no writable MTP storage volume.")
+
     /** Returns selectable file objects across all exposed MTP storage volumes. */
     fun listTransferableObjects(): List<TransferableObject> {
         check(usbManager.hasPermission(usbDevice)) { "Android USB permission has not been granted." }
