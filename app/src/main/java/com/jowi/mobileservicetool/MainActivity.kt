@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.provider.Settings
+import android.provider.OpenableColumns
+import android.net.Uri
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
@@ -29,6 +31,9 @@ class MainActivity : Activity() {
     private var receiverRegistered = false
     private var selectedMode = ScanMode.ALL
     private var operationRunning = false
+    private var pendingMtpClient: MtpUsbClient? = null
+    private var pendingMtpObject: MtpUsbClient.TransferableObject? = null
+    private var pendingMtpUpload = false
 
     private enum class ScanMode(val label: String) {
         ALL("ALL USB"), SAMSUNG("SAMSUNG"), MTP("MTP / PTP"), ADB("ADB"),
@@ -125,6 +130,8 @@ class MainActivity : Activity() {
             "KG / MDM: authorised status checklist",
             "MTP / PTP diagnostics",
             "MTP: inspect storage (read-only)",
+            "MTP: copy phone file to this device",
+            "MTP: copy file to phone storage",
             "Fastboot: read device variables",
             "Fastboot: reboot system",
             "Fastboot: reboot bootloader"
@@ -236,6 +243,8 @@ class MainActivity : Activity() {
             "MTP / PTP diagnostics" -> commandStatus.text =
                 "MTP/PTP requires the target phone to expose its media-transfer interface. Select File transfer (MTP) or PTP on the target, unlock it, grant USB permission, then run the read-only storage inspection."
             "MTP: inspect storage (read-only)" -> runMtpInspection(device)
+            "MTP: copy phone file to this device" -> beginMtpDownload(device)
+            "MTP: copy file to phone storage" -> beginMtpUpload(device)
             "Fastboot: read device variables" -> runFastboot(device, "read")
             "Fastboot: reboot system" -> runFastboot(device, "reboot")
             "Fastboot: reboot bootloader" -> runFastboot(device, "bootloader")
@@ -374,6 +383,144 @@ class MainActivity : Activity() {
                 commandStatus.text = result
             }
         }.start()
+    }
+
+
+    private fun beginMtpDownload(device: UsbDevice?) {
+        if (selectedMode != ScanMode.MTP || device == null || !matchesMode(device, ScanMode.MTP)) {
+            commandStatus.text = "Select MTP / PTP mode and connect a phone exposing MTP. No transfer started."
+            return
+        }
+        if (!usbManager.hasPermission(device)) { requestPermission(device); commandStatus.text = "Approve USB access, then retry."; return }
+        if (operationRunning) { commandStatus.text = "Another USB operation is running."; return }
+        operationRunning = true
+        commandStatus.text = "Reading MTP file list..."
+        Thread {
+            var client: MtpUsbClient? = null
+            val result = runCatching {
+                client = MtpUsbClient(usbManager, device)
+                client!!.listTransferableObjects()
+            }
+            runOnUiThread {
+                operationRunning = false
+                val files = result.getOrElse {
+                    client?.close()
+                    commandStatus.text = "MTP file listing failed: ${it.message}"
+                    return@runOnUiThread
+                }
+                if (files.isEmpty()) {
+                    client?.close()
+                    commandStatus.text = "No files were exposed by the target's MTP storage."
+                    return@runOnUiThread
+                }
+                val labels = files.map { "${it.info.name} • ${it.info.compressedSizeLong} bytes" }.toTypedArray()
+                AlertDialog.Builder(this).setTitle("Choose phone file to copy")
+                    .setItems(labels) { _, which ->
+                        pendingMtpClient = client
+                        pendingMtpObject = files[which]
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/octet-stream"
+                            putExtra(Intent.EXTRA_TITLE, files[which].info.name)
+                        }
+                        startActivityForResult(intent, REQ_MTP_DOWNLOAD)
+                    }.setOnCancelListener { client?.close() }.show()
+            }
+        }.start()
+    }
+
+    private fun beginMtpUpload(device: UsbDevice?) {
+        if (selectedMode != ScanMode.MTP || device == null || !matchesMode(device, ScanMode.MTP)) {
+            commandStatus.text = "Select MTP / PTP mode and connect a phone exposing MTP. No transfer started."
+            return
+        }
+        if (!usbManager.hasPermission(device)) { requestPermission(device); commandStatus.text = "Approve USB access, then retry."; return }
+        if (operationRunning) { commandStatus.text = "Another USB operation is running."; return }
+        operationRunning = true
+        commandStatus.text = "Opening MTP target storage..."
+        Thread {
+            var client: MtpUsbClient? = null
+            val result = runCatching {
+                client = MtpUsbClient(usbManager, device)
+                client!!.listTransferableObjects()
+                client!!
+            }
+            runOnUiThread {
+                operationRunning = false
+                val opened = result.getOrElse {
+                    client?.close()
+                    commandStatus.text = "MTP session failed: ${it.message}"
+                    return@runOnUiThread
+                }
+                pendingMtpClient = opened
+                pendingMtpUpload = true
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                startActivityForResult(intent, REQ_MTP_UPLOAD)
+            }
+        }.start()
+    }
+
+    @Deprecated("Legacy activity result API is retained for API 26 compatibility.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_MTP_DOWNLOAD && requestCode != REQ_MTP_UPLOAD) return
+        val client = pendingMtpClient
+        pendingMtpClient = null
+        if (resultCode != RESULT_OK || data?.data == null || client == null) {
+            client?.close()
+            pendingMtpObject = null
+            commandStatus.text = "MTP transfer cancelled. No file was transferred."
+            return
+        }
+        val uri = data.data!!
+        operationRunning = true
+        commandStatus.text = "Transferring file over MTP..."
+        Thread {
+            val result = try {
+                contentResolver.openFileDescriptor(uri, if (requestCode == REQ_MTP_DOWNLOAD) "w" else "r").use { pfd ->
+                    checkNotNull(pfd) { "Could not open the selected document." }
+                    if (requestCode == REQ_MTP_DOWNLOAD) {
+                        val obj = checkNotNull(pendingMtpObject)
+                        client.exportObject(obj.info.handle, pfd)
+                    } else {
+                        val name = queryDisplayName(uri) ?: "upload.bin"
+                        val size = querySize(uri) ?: error("Selected file size is unavailable; cannot safely start MTP upload.")
+                        val storageId = clientStorageId(client)
+                        val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                        val format = mtpFormatForMime(mime, name)
+                        client.uploadObject(storageId, 0, name, format, size, pfd)
+                    }
+                }
+            } catch (e: Exception) { "MTP transfer failed: ${e.message ?: e.javaClass.simpleName}" }
+            finally { client.close(); pendingMtpObject = null; pendingMtpUpload = false }
+            runOnUiThread { operationRunning = false; commandStatus.text = result }
+        }.start()
+    }
+
+    private fun queryDisplayName(uri: Uri): String? =
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+
+    private fun querySize(uri: Uri): Long? =
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+        }
+
+    private fun clientStorageId(client: MtpUsbClient): Int {
+        // The MTP client exposes the first available storage through its helper.
+        return client.firstStorageId()
+    }
+
+    private fun mtpFormatForMime(mime: String, name: String): Int = when {
+        mime.startsWith("image/") -> 0x3801
+        mime.startsWith("audio/") -> 0x3009
+        mime.startsWith("video/") -> 0x300B
+        name.endsWith(".txt", true) -> 0x3004
+        else -> 0x3000
     }
 
     private fun runAdbDiagnostics(device: UsbDevice?) {
@@ -586,5 +733,7 @@ class MainActivity : Activity() {
         private const val ACTION_USB_PERMISSION = "com.jowi.mobileservicetool.USB_PERMISSION"
         private const val SAMSUNG_VENDOR_ID = 0x04E8
         private const val MTK_VENDOR_ID = 0x0E8D
+        private const val REQ_MTP_DOWNLOAD = 7101
+        private const val REQ_MTP_UPLOAD = 7102
     }
 }
