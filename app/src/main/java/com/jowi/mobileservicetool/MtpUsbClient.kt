@@ -73,6 +73,42 @@ class MtpUsbClient(
     }
 
 
+
+    data class TransferableObject(val storageId: Int, val info: MtpObjectInfo)
+
+    /** Returns selectable file objects across all exposed MTP storage volumes. */
+    fun listTransferableObjects(): List<TransferableObject> {
+        check(usbManager.hasPermission(usbDevice)) { "Android USB permission has not been granted." }
+        check(connection == null && mtp == null) { "This MTP client has already been opened." }
+        val opened = usbManager.openDevice(usbDevice) ?: error("Android could not open the USB device.")
+        connection = opened
+        val client = MtpDevice(usbDevice)
+        mtp = client
+        check(client.open(opened)) { "The device did not accept an MTP session. Unlock it and select File transfer." }
+        val result = ArrayList<TransferableObject>()
+        val ids = client.storageIds ?: intArrayOf()
+        ids.forEach { storageId ->
+            val seen = HashSet<Int>()
+            collectFiles(client, storageId, 0, 0, seen, result)
+        }
+        return result
+    }
+
+    private fun collectFiles(client: MtpDevice, storageId: Int, parent: Int, depth: Int,
+                             seen: MutableSet<Int>, result: MutableList<TransferableObject>) {
+        if (depth > MAX_DEPTH || result.size >= MAX_OBJECTS) return
+        val handles = client.getObjectHandles(storageId, 0, parent) ?: return
+        for (handle in handles) {
+            if (result.size >= MAX_OBJECTS || !seen.add(handle)) break
+            val info = client.getObjectInfo(handle) ?: continue
+            if (info.format == MTP_FORMAT_ASSOCIATION) {
+                collectFiles(client, storageId, handle, depth + 1, seen, result)
+            } else {
+                result.add(TransferableObject(storageId, info))
+            }
+        }
+    }
+
     /** Export one object to a caller-selected document descriptor (Android API 24+). */
     fun exportObject(objectHandle: Int, destination: ParcelFileDescriptor): String {
         check(Build.VERSION.SDK_INT >= 24) { "Descriptor-based MTP export requires Android 7.0 or newer." }
