@@ -21,7 +21,8 @@ class SamsungOdinUsbClient(
         check(manager.hasPermission(device)) { "USB permission is required." }
         val connection = manager.openDevice(device)
             ?: error("Android could not open the Samsung Download Mode USB device.")
-        connection.use { conn ->
+        try {
+            val conn = connection
             val intf = (0 until device.interfaceCount)
                 .map { device.getInterface(it) }
                 .firstOrNull { candidate ->
@@ -78,6 +79,10 @@ class SamsungOdinUsbClient(
             } finally {
                 runCatching { conn.releaseInterface(intf) }
             }
+        } finally {
+            connection.close()
         }
     }
+
+    fun close() = Unit
 }
