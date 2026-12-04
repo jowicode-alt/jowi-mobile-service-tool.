@@ -60,8 +60,8 @@ class MtpUsbClient(
                 report.appendLine("Root object listing (name • type • size):")
                 handles.take(MAX_ROOT_OBJECTS).forEach { handle ->
                     val objectInfo = client.getObjectInfo(handle)
-                    val name = objectInfo?.name ?: runCatching { client.getObjectName(handle) }.getOrNull() ?: "(name unavailable)"
-                    val kind = if (objectInfo?.format == MtpObjectInfo.FORMAT_ASSOCIATION) "Folder" else "File"
+                    val name = objectInfo?.name ?: "(metadata unavailable)"
+                    val kind = if (objectInfo?.format == MTP_FORMAT_ASSOCIATION) "Folder" else "File"
                     val size = objectInfo?.compressedSizeLong ?: 0L
                     report.appendLine(" • $name • $kind • ${formatBytes(size)}")
                     totalListed++
@@ -104,5 +104,6 @@ class MtpUsbClient(
 
     companion object {
         private const val MAX_ROOT_OBJECTS = 120
+        private const val MTP_FORMAT_ASSOCIATION = 0x3001
     }
 }
