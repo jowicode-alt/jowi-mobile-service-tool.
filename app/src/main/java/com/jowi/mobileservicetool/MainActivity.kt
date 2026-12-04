@@ -311,7 +311,7 @@ class MainActivity : Activity() {
         commandStatus.text = "Starting real Samsung Odin/LOKE handshake and read-only session negotiation..."
         Thread {
             val result = try {
-                SamsungOdinUsbClient(usbManager, device).use { it.identify() }
+                SamsungOdinUsbClient(usbManager, device).identify()
             } catch (e: Exception) {
                 "Samsung Odin protocol connection failed: ${e.message ?: e.javaClass.simpleName}\nNo firmware or partition was written."
             }
