@@ -1,4 +1,4 @@
-name: Build APK from uploaded ZIP
+name: Package ErosFlashTool website as Android APK
 
 on:
   workflow_dispatch:
@@ -14,61 +14,130 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout uploaded source
+      - name: Checkout uploaded ZIP
         uses: actions/checkout@v4
 
-      - name: Set up Java
-        uses: actions/setup-java@v4
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract and inspect ZIP
+      - name: Extract website
         shell: bash
         run: |
           set -euo pipefail
-          test -f ErosFlashTool-main.zip
-          mkdir -p extracted
+          mkdir extracted
           unzip -q ErosFlashTool-main.zip -d extracted
-          echo "Top-level extracted files:"
-          find extracted -maxdepth 3 -type f | sort | head -200
-          GRADLE_FILE="$(find extracted -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print -quit)"
-          if [ -z "$GRADLE_FILE" ]; then
-            echo "::error::The ZIP does not contain a Gradle Android project (settings.gradle/settings.gradle.kts not found)."
+          INDEX="$(find extracted -type f -name index.html -print -quit)"
+          if [ -z "$INDEX" ]; then
+            echo "::error::No index.html found in the uploaded ZIP."
             exit 1
           fi
-          PROJECT_DIR="$(dirname "$GRADLE_FILE")"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Android project root: $PROJECT_DIR"
+          SITE_DIR="$(dirname "$INDEX")"
+          mkdir -p app/src/main/assets/www
+          cp -a "$SITE_DIR"/. app/src/main/assets/www/
+          echo "Packaged website files:"
+          find app/src/main/assets/www -maxdepth 2 -type f | sort | head -100
+
+      - name: Create Android WebView project
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/java/com/erosflashtool
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = 'ErosFlashTool'
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.erosflashtool'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.erosflashtool'
+                  minSdk 23
+                  targetSdk 28
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="Eros Flash Tool" android:usesCleartextTraffic="true">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/erosflashtool/MainActivity.java <<'EOF'
+          package com.erosflashtool;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.view.ViewGroup;
+          public class MainActivity extends Activity {
+              private WebView webView;
+              @Override public void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  webView = new WebView(this);
+                  webView.setLayoutParams(new ViewGroup.LayoutParams(-1, -1));
+                  webView.getSettings().setJavaScriptEnabled(true);
+                  webView.getSettings().setDomStorageEnabled(true);
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.setWebChromeClient(new WebChromeClient());
+                  setContentView(webView);
+                  webView.loadUrl("file:///android_asset/www/index.html");
+              }
+              @Override public void onBackPressed() {
+                  if (webView != null && webView.canGoBack()) webView.goBack();
+                  else super.onBackPressed();
+              }
+          }
+          EOF
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
       - name: Build debug APK
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK
         shell: bash
         run: |
           set -euo pipefail
-          cd "$PROJECT_DIR"
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew --no-daemon --stacktrace assembleDebug
-          else
-            gradle --no-daemon --stacktrace assembleDebug
-          fi
+          test -f app/build/outputs/apk/debug/app-debug.apk
+          mkdir -p apk-output
+          cp app/build/outputs/apk/debug/app-debug.apk apk-output/ErosFlashTool-WebView.apk
+          ls -lh apk-output
 
-      - name: Verify APK output
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/apk-output"
-          find "$PROJECT_DIR" -type f -path '*/build/outputs/apk/*/*.apk' -exec cp {} "$GITHUB_WORKSPACE/apk-output/" \\;
-          test -n "$(find "$GITHUB_WORKSPACE/apk-output" -maxdepth 1 -name '*.apk' -print -quit)" || {
-            echo "::error::Gradle completed but no APK was produced."
-            exit 1
-          }
-          ls -lh "$GITHUB_WORKSPACE/apk-output"
-
-      - name: Upload installable APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ErosFlashTool-APK
-          path: apk-output/*.apk
+          path: apk-output/ErosFlashTool-WebView.apk
           if-no-files-found: error
           retention-days: 14
