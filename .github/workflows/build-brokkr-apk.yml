@@ -36,7 +36,7 @@ jobs:
             ABI=${spec%%:*}; HOST=${spec#*:}
             mkdir -p /tmp/libusb-${ABI}
             cd work/libusb
-            ./autogen.sh
+            autoreconf -fi
             make distclean >/dev/null 2>&1 || true
             export CC=$TOOLCHAIN/${HOST}26-clang
             export AR=$TOOLCHAIN/llvm-ar
