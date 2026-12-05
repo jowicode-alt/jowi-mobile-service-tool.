@@ -23,11 +23,29 @@ jobs:
           echo "PATH=/usr/local/lib/android/sdk/cmdline-tools/latest/bin:/usr/local/lib/android/sdk/platform-tools:$PATH" >> $GITHUB_ENV
       - name: Install Android NDK and CMake
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Install libusb build tools
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config
       - name: Prepare source and Android package
         run: |
           set -eux
           unzip -q brokkr-flash-2.4.8.zip -d work
           git clone --depth 1 --branch v1.0.27 https://github.com/libusb/libusb.git work/libusb
+          NDK=/usr/local/lib/android/sdk/ndk/27.2.12479018
+          TOOLCHAIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+          for spec in "arm64-v8a:aarch64-linux-android" "armeabi-v7a:armv7a-linux-androideabi"; do
+            ABI=${spec%%:*}; HOST=${spec#*:}
+            mkdir -p /tmp/libusb-${ABI}
+            cd work/libusb
+            ./autogen.sh
+            make distclean >/dev/null 2>&1 || true
+            CC=$TOOLCHAIN/${HOST}26-clang AR=$TOOLCHAIN/llvm-ar RANLIB=$TOOLCHAIN/llvm-ranlib ./configure --host=${HOST} --prefix=/tmp/libusb-${ABI} --disable-shared --enable-static --disable-udev --disable-examples-build --disable-tests-build
+            make -j2
+            make install
+            cd ../../
+            mkdir -p app/prebuilt/${ABI}
+            cp -a /tmp/libusb-${ABI}/include app/prebuilt/${ABI}/
+            cp -a /tmp/libusb-${ABI}/lib app/prebuilt/${ABI}/
+          done
           mkdir -p app/src/main/java/com/oops/eros app/src/main/res/values
           cat > settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
@@ -63,7 +81,9 @@ jobs:
           set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
           set(USB_WITH_UDEV OFF CACHE BOOL "" FORCE)
           set(USB_WITH_SYSTEM_LOGGING OFF CACHE BOOL "" FORCE)
-          add_subdirectory(../work/libusb libusb-build)
+          add_library(usb-1.0 STATIC IMPORTED)
+          set_target_properties(usb-1.0 PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/${ANDROID_ABI}/lib/libusb-1.0.a")
+          target_include_directories(usb-1.0 INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/${ANDROID_ABI}/include/libusb-1.0")
           set(BROKKR_ANDROID_LIBUSB_TARGET usb-1.0 CACHE STRING "" FORCE)
           add_subdirectory(../work/brokkr-flash-2.4.8 brokkr-build)
           EOF
