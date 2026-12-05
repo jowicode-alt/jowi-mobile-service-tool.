@@ -50,6 +50,30 @@ jobs:
             cp -a /tmp/libusb-${ABI}/include app/prebuilt/${ABI}/
             cp -a /tmp/libusb-${ABI}/lib app/prebuilt/${ABI}/
           done
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path("work/brokkr-flash-2.4.8/src")
+          p=root/"core/prefetcher.hpp"
+          s=p.read_text()
+          s=s.replace("#include <condition_variable>", "#include <atomic>\n#include <condition_variable>")
+          s=s.replace("template <class Slot>\nclass TwoSlotPrefetcher", "struct PrefetchStopToken { const std::atomic<bool>* flag{}; bool stop_requested() const noexcept { return flag && flag->load(std::memory_order_acquire); } };\n\ntemplate <class Slot>\nclass TwoSlotPrefetcher")
+          s=s.replace("std::stop_token", "PrefetchStopToken")
+          s=s.replace("reader_ = std::jthread([this](PrefetchStopToken st) { reader_loop_(st); });", "reader_ = std::thread([this] { reader_loop_(PrefetchStopToken{&stop_requested_}); });")
+          s=s.replace("reader_.request_stop();", "stop_requested_.store(true, std::memory_order_release);")
+          s=s.replace("std::jthread reader_{};", "std::thread reader_{};\n  std::atomic<bool> stop_requested_{false};")
+          p.write_text(s)
+          p=root/"app/md5_verify.cpp"
+          s=p.read_text().replace("std::stop_token st", "brokkr::core::PrefetchStopToken st")
+          p.write_text(s)
+          p=root/"protocol/odin/group_flasher.cpp"
+          s=p.read_text()
+          s=s.replace("std::vector<std::jthread>", "std::vector<std::thread>")
+          s=s.replace("[&, d, i, orig](std::stop_token stt) {", "[&, d, i, orig] {")
+          s=s.replace(" || stt.stop_requested()", "")
+          s=s.replace("stt.stop_requested() || sent >= total_decomp", "sent >= total_decomp")
+          s=s.replace("stt.stop_requested() || sent >= file_sz", "sent >= file_sz")
+          p.write_text(s)
+          PY
           mkdir -p app/src/main/java/com/oops/eros app/src/main/res/values
           cat > settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
