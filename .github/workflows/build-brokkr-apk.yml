@@ -36,9 +36,16 @@ jobs:
           test -s brokkr-flash-2.4.8.zip
           mkdir source
           unzip -q brokkr-flash-2.4.8.zip -d source
-          CMAKE_FILE="$(find source -name CMakeLists.txt -print -quit)"
-          test -n "$CMAKE_FILE"
-          SRC_ROOT="$(dirname "$CMAKE_FILE")"
+          JNI_FILE="$(find source -type f -path '*/src-jni/brokkr_android_jni.cpp' -print -quit)"
+          test -n "$JNI_FILE"
+          SRC_ROOT="$(dirname "$(dirname "$JNI_FILE")")"
+          test -s "$SRC_ROOT/CMakeLists.txt"
+          echo "=== Brokkr root CMakeLists.txt ==="
+          sed -n '1,260p' "$SRC_ROOT/CMakeLists.txt"
+          echo "=== Android JNI source ==="
+          sed -n '1,320p' "$JNI_FILE"
+          echo "=== All project CMake files ==="
+          find "$SRC_ROOT" -name CMakeLists.txt -print
           echo "BROKKR_SRC=$GITHUB_WORKSPACE/$SRC_ROOT" >> "$GITHUB_ENV"
           echo "Brokkr source root: $SRC_ROOT"
           find "$SRC_ROOT" -maxdepth 2 -type f | head -80
@@ -67,6 +74,13 @@ jobs:
           cat > app/src/main/cpp/CMakeLists.txt <<'EOF'
           cmake_minimum_required(VERSION 3.22.1)
           project(BrokkrAndroid LANGUAGES C CXX)
+          if(DEFINED ENV{BROKKR_SRC})
+            set(BROKKR_SRC "$ENV{BROKKR_SRC}")
+          endif()
+          if(NOT DEFINED BROKKR_SRC OR NOT EXISTS "${BROKKR_SRC}/CMakeLists.txt")
+            message(FATAL_ERROR "BROKKR_SRC is missing or invalid: '${BROKKR_SRC}'")
+          endif()
+          message(STATUS "Using Brokkr source: ${BROKKR_SRC}")
           include(FetchContent)
           set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
           set(LIBUSB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
@@ -109,6 +123,7 @@ add_subdirectory(${BROKKR_SRC} brokkr-source)
           android {
               namespace 'com.jowicode.brokkr'
               compileSdk 35
+              ndkVersion '27.2.12479018'
               defaultConfig {
                   applicationId 'com.jowicode.brokkr'
                   minSdk 26
@@ -119,7 +134,7 @@ add_subdirectory(${BROKKR_SRC} brokkr-source)
                   externalNativeBuild {
                       cmake {
                           cppFlags '-std=c++20 -fexceptions -frtti'
-                          arguments '-DANDROID_STL=c++_shared', "-DBROKKR_SRC=${System.getenv('BROKKR_SRC')}"
+                          arguments '-DANDROID_STL=c++_shared'
                       }
                   }
               }
