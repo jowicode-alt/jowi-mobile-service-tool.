@@ -38,7 +38,11 @@ jobs:
             cd work/libusb
             ./autogen.sh
             make distclean >/dev/null 2>&1 || true
-            CC=$TOOLCHAIN/${HOST}26-clang AR=$TOOLCHAIN/llvm-ar RANLIB=$TOOLCHAIN/llvm-ranlib ./configure --host=${HOST} --prefix=/tmp/libusb-${ABI} --disable-shared --enable-static --disable-udev --disable-examples-build --disable-tests-build
+            export CC=$TOOLCHAIN/${HOST}26-clang
+            export AR=$TOOLCHAIN/llvm-ar
+            export RANLIB=$TOOLCHAIN/llvm-ranlib
+            echo "Cross-compiling libusb for $ABI with $CC"
+            ./configure --build=x86_64-pc-linux-gnu --host=$HOST --prefix=/tmp/libusb-${ABI} --disable-shared --enable-static --disable-udev --disable-examples-build --disable-tests-build
             make -j2
             make install
             cd ../../
