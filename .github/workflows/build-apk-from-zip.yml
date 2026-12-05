@@ -1,0 +1,74 @@
+name: Build APK from uploaded ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ErosFlashTool-main.zip'
+      - '.github/workflows/build-apk-from-zip.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout uploaded source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Extract and inspect ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f ErosFlashTool-main.zip
+          mkdir -p extracted
+          unzip -q ErosFlashTool-main.zip -d extracted
+          echo "Top-level extracted files:"
+          find extracted -maxdepth 3 -type f | sort | head -200
+          GRADLE_FILE="$(find extracted -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print -quit)"
+          if [ -z "$GRADLE_FILE" ]; then
+            echo "::error::The ZIP does not contain a Gradle Android project (settings.gradle/settings.gradle.kts not found)."
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$GRADLE_FILE")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project root: $PROJECT_DIR"
+
+      - name: Build debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon --stacktrace assembleDebug
+          else
+            gradle --no-daemon --stacktrace assembleDebug
+          fi
+
+      - name: Verify APK output
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/apk-output"
+          find "$PROJECT_DIR" -type f -path '*/build/outputs/apk/*/*.apk' -exec cp {} "$GITHUB_WORKSPACE/apk-output/" \\;
+          test -n "$(find "$GITHUB_WORKSPACE/apk-output" -maxdepth 1 -name '*.apk' -print -quit)" || {
+            echo "::error::Gradle completed but no APK was produced."
+            exit 1
+          }
+          ls -lh "$GITHUB_WORKSPACE/apk-output"
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ErosFlashTool-APK
+          path: apk-output/*.apk
+          if-no-files-found: error
+          retention-days: 14
