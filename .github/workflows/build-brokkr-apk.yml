@@ -155,3 +155,5 @@ jobs:
           path: release/Brokkr-Flash-2.4.8-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+# Build trigger refresh: 2026-12-05
