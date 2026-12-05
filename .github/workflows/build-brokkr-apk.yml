@@ -116,7 +116,7 @@ jobs:
           add_subdirectory("${BROKKR_SRC}" brokkr-source)
           if(TARGET brokkr)
             target_compile_options(brokkr PRIVATE
-              "-include${BROKKR_SRC}/src-jni/shim/jthread_compat.hpp")
+              "$<$<COMPILE_LANGUAGE:CXX>:-include${BROKKR_SRC}/src-jni/shim/jthread_compat.hpp>")
           endif()
           EOF
           cat > app/build.gradle <<'EOF'
