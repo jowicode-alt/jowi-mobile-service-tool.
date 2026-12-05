@@ -255,6 +255,9 @@ jobs:
           };
           }
           EOF
+          PREFETCH="$(find "$BROKKR_SRC" -path '*/src/core/prefetcher.hpp' -print -quit)"
+          test -n "$PREFETCH"
+          sed -i 's/std::thread/std::jthread/g' "$PREFETCH"
           echo "Android jthread compatibility layer installed."
           echo "Wrapper prepared; native build will use the Brokkr CMake project."
 
