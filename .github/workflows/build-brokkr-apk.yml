@@ -94,29 +94,26 @@ jobs:
           if(NOT libusb_POPULATED)
             FetchContent_Populate(libusb)
           endif()
-          set(LIBUSB_ROOT ${libusb_SOURCE_DIR})
+          set(LIBUSB_ROOT "${libusb_SOURCE_DIR}")
           add_library(usb-1.0 STATIC
-            ${LIBUSB_ROOT}/libusb/core.c
-            ${LIBUSB_ROOT}/libusb/descriptor.c
-            ${LIBUSB_ROOT}/libusb/hotplug.c
-            ${LIBUSB_ROOT}/libusb/io.c
-            ${LIBUSB_ROOT}/libusb/sync.c
-            ${LIBUSB_ROOT}/libusb/strerror.c
-            ${LIBUSB_ROOT}/libusb/os/linux_usbfs.c
-            ${LIBUSB_ROOT}/libusb/os/events_posix.c
-            ${LIBUSB_ROOT}/libusb/os/threads_posix.c
-            ${LIBUSB_ROOT}/libusb/os/linux_netlink.c)
+            "${LIBUSB_ROOT}/libusb/core.c"
+            "${LIBUSB_ROOT}/libusb/descriptor.c"
+            "${LIBUSB_ROOT}/libusb/hotplug.c"
+            "${LIBUSB_ROOT}/libusb/io.c"
+            "${LIBUSB_ROOT}/libusb/sync.c"
+            "${LIBUSB_ROOT}/libusb/strerror.c"
+            "${LIBUSB_ROOT}/libusb/os/linux_usbfs.c"
+            "${LIBUSB_ROOT}/libusb/os/events_posix.c"
+            "${LIBUSB_ROOT}/libusb/os/threads_posix.c"
+            "${LIBUSB_ROOT}/libusb/os/linux_netlink.c")
           target_include_directories(usb-1.0 PUBLIC
-            ${LIBUSB_ROOT}/libusb
-            PRIVATE ${LIBUSB_ROOT}/android ${LIBUSB_ROOT}/libusb/os)
+            "${LIBUSB_ROOT}/libusb"
+            PRIVATE "${LIBUSB_ROOT}/android" "${LIBUSB_ROOT}/libusb/os")
           target_compile_options(usb-1.0 PRIVATE -fvisibility=hidden -pthread)
           target_link_options(usb-1.0 PRIVATE -pthread)
           target_link_libraries(usb-1.0 PUBLIC log)
           set(BROKKR_ANDROID_LIBUSB_TARGET usb-1.0 CACHE STRING "" FORCE)
-          if(NOT DEFINED BROKKR_SRC OR NOT EXISTS "${BROKKR_SRC}/CMakeLists.txt")
-  message(FATAL_ERROR "BROKKR_SRC must point to the extracted Brokkr project root: ${BROKKR_SRC}")
-endif()
-add_subdirectory(${BROKKR_SRC} brokkr-source)
+          add_subdirectory("${BROKKR_SRC}" brokkr-source)
           EOF
           cat > app/build.gradle <<'EOF'
           plugins { id 'com.android.application' }
