@@ -1,0 +1,157 @@
+name: Build Brokkr Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'brokkr-flash-2.4.8.zip'
+      - '.github/workflows/build-brokkr-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Locate and extract Brokkr source
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test -s brokkr-flash-2.4.8.zip
+          mkdir source
+          unzip -q brokkr-flash-2.4.8.zip -d source
+          CMAKE_FILE="$(find source -name CMakeLists.txt -print -quit)"
+          test -n "$CMAKE_FILE"
+          SRC_ROOT="$(dirname "$CMAKE_FILE")"
+          echo "BROKKR_SRC=$GITHUB_WORKSPACE/$SRC_ROOT" >> "$GITHUB_ENV"
+          echo "Brokkr source root: $SRC_ROOT"
+          find "$SRC_ROOT" -maxdepth 2 -type f | head -80
+
+      - name: Prepare Android app wrapper
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p app/src/main/java/com/jowicode/brokkr app/src/main/cpp
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = 'BrokkrAndroid'
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.jowicode.brokkr'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.jowicode.brokkr'
+                  minSdk 26
+                  targetSdk 28
+                  versionCode 1
+                  versionName '2.4.8'
+                  ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+                  externalNativeBuild {
+                      cmake {
+                          cppFlags '-std=c++20 -fexceptions -frtti'
+                          arguments '-DANDROID_STL=c++_shared'
+                      }
+                  }
+              }
+              externalNativeBuild {
+                  cmake { path System.getenv('BROKKR_SRC') + '/CMakeLists.txt'; version '3.22.1' }
+              }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="Brokkr Flash" android:allowBackup="false">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/jowicode/brokkr/MainActivity.java <<'EOF'
+          package com.jowicode.brokkr;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.widget.TextView;
+          import android.widget.LinearLayout;
+          public final class MainActivity extends Activity {
+            @Override public void onCreate(Bundle state) {
+              super.onCreate(state);
+              LinearLayout root = new LinearLayout(this);
+              root.setOrientation(LinearLayout.VERTICAL);
+              root.setPadding(32, 48, 32, 32);
+              TextView title = new TextView(this);
+              title.setText("Brokkr Flash 2.4.8");
+              title.setTextSize(24);
+              TextView status = new TextView(this);
+              status.setText("Android package build. Connect a supported Samsung device in Download Mode only when using compatible, authorized firmware. Native protocol operations require device-level validation.");
+              status.setTextSize(16);
+              root.addView(title);
+              root.addView(status);
+              setContentView(root);
+            }
+          }
+          EOF
+          # Apply the C++20 stop-token correction required by Brokkr's source.
+          PREFETCH="$(find "$BROKKR_SRC" -path '*/src/core/prefetcher.hpp' -print -quit)"
+          if [ -n "$PREFETCH" ]; then
+            sed -i 's/std::thread/std::jthread/g' "$PREFETCH"
+          fi
+          echo "Wrapper prepared; native build will use the Brokkr CMake project."
+
+      - name: Install Android NDK
+        uses: android-actions/setup-android@v3
+      - name: Install CMake and NDK
+        run: sdkmanager "cmake;3.22.1" "ndk;27.2.12479018"
+
+      - name: Build APK
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -euxo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          file "$APK"
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/.*\.so'
+          mkdir -p release
+          cp "$APK" release/Brokkr-Flash-2.4.8-debug.apk
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Brokkr-Flash-2.4.8-APK
+          path: release/Brokkr-Flash-2.4.8-debug.apk
+          if-no-files-found: error
+          retention-days: 14
