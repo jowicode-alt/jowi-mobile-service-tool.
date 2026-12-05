@@ -99,7 +99,10 @@ jobs:
           target_link_options(usb-1.0 PRIVATE -pthread)
           target_link_libraries(usb-1.0 PUBLIC log)
           set(BROKKR_ANDROID_LIBUSB_TARGET usb-1.0 CACHE STRING "" FORCE)
-          add_subdirectory(${BROKKR_SRC} brokkr-source)
+          if(NOT DEFINED BROKKR_SRC OR NOT EXISTS "${BROKKR_SRC}/CMakeLists.txt")
+  message(FATAL_ERROR "BROKKR_SRC must point to the extracted Brokkr project root: ${BROKKR_SRC}")
+endif()
+add_subdirectory(${BROKKR_SRC} brokkr-source)
           EOF
           cat > app/build.gradle <<'EOF'
           plugins { id 'com.android.application' }
@@ -116,7 +119,7 @@ jobs:
                   externalNativeBuild {
                       cmake {
                           cppFlags '-std=c++20 -fexceptions -frtti'
-                          arguments '-DANDROID_STL=c++_shared'
+                          arguments '-DANDROID_STL=c++_shared', "-DBROKKR_SRC=${System.getenv('BROKKR_SRC')}"
                       }
                   }
               }
